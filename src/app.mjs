@@ -1518,8 +1518,8 @@ function frame(now) {
   const lens = watched || view,
     command = watch ? watchInput : inp;
   world.draw(dt, lens, players, command, true, prefs.reduced);
-  audio.update(dt, lens, command, mapName, !paused);
-  audio.battle(lens, players, mapName === 'crossing' ? roundState.zone : null);
+  audio.update(dt, lens, command, mapName, !paused, world.motion?.cycle);
+  audio.battle(lens, players, mapName === 'crossing' ? roundState.zone : null, world.actors);
   if (tutorialEnds && (now > tutorialEnds || inp.fire || inp.aim || view.hp < 100)) {
     tutorialEnds = 0;
     show('firstMove', false);

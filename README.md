@@ -1,10 +1,16 @@
 # COW Mobile
 
-[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.6.0
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.6.1
 
 An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The service worker downloads all three maps and the game shell for offline practice. Allow the first installation to finish before going offline.
 
-## New in 0.6.0
+## 0.6.1 movement and sound
+
+[Watch the same rig walk, jog and sprint](docs/motion-061.mp4) · [See the storefronts](docs/facades-061.jpg) · [Sources and credits](third-party/ASSETS.md)
+
+Six human motion recordings drive locomotion. Footstep timing follows the visible leg cycle, while live weapon handling still controls both hands. Nearby characters cast moving shadows on supported surfaces. Adaptive quality drops that pass when the render scale falls. A single texture atlas supplies four weathered brick and plaster finishes. Reflections and transmitted sound change with the geometry of the room, including broken doors and panes.
+
+## 0.6.0
 
 [Character comparison](docs/operators-060.jpg) · [In-game views](docs/arena-060.jpg) · [Credits](third-party/ASSETS.md)
 

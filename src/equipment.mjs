@@ -1,3 +1,4 @@
+import { cadence as strideRate, samplePose } from './motion.mjs';
 // Local-space geometry is batched by moving part. A rig is reused on subsequent spawns.
 import * as T from 'three';
 import { cleanBuild, stats } from './armory.mjs';
@@ -964,6 +965,7 @@ function buildWeapon(id, code) {
   this.motion = {
     sprint: 0,
     cycle: 0,
+    sample: new Float32Array(15),
     air: 0,
     drop: 0,
     draw: 0.93,
@@ -1019,9 +1021,7 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
   m.travel = damper(m.travel, longitudinal, 9, dt);
   m.stop = damper(m.stop, clamp(m.travel - longitudinal, -1, 1), 21, dt);
   m.pace = damper(m.pace, speed, 16, dt);
-  m.cycle =
-    (m.cycle + dt * PI * clamp(1.58 + m.pace * 0.36, 1.6, 3.93) * min(1, m.pace * 2.6) * (m.air ? 0.23 : 1)) %
-    tau;
+  m.cycle = (m.cycle + dt * PI * strideRate(m.pace) * (m.air ? 0.23 : 1)) % tau;
   // Peak impulse and the damped stock return are sampled analytically so that
   // recoil remains stable when the render rate changes under load.
   const impulse = this.kick > m.lastKick + 0.009;
@@ -1081,13 +1081,20 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
   if (me.hp < m.lastHP) m.flinch = 0.064;
   m.lastHP = me.hp;
   m.flinch *= Math.exp(-dt * 9);
+  const recorded = samplePose(
+    m.sample,
+    m.cycle / tau,
+    m.pace,
+    (m.travel * 4.55) / max(0.25, m.pace),
+    +!!me.crouch,
+  );
   const response = reduced ? 0.16 : 1,
     run = m.sprint * response * hip,
     sway = hip * response,
     cycle = m.cycle,
     stride = m.move * (1 - m.slide) * (airborne ? 0.23 : 1),
-    step = sin(cycle * 2 - 0.23),
-    weight = sin(cycle),
+    step = clamp(recorded[1] * 22, -1.05, 1.05),
+    weight = clamp(-recorded[0] * 19 + recorded[4] * 2.8, -1.1, 1.1),
     breathe = sin(t * 2.31 + 0.29 * sin(t * 0.76)) + 0.17 * sin(t * 4.62),
     fatigue = sin(t * 7.1) * 0.00048 + cos(t * 11.72) * 0.00029;
   const dy = sway * (stride * (step * 0.008 - 0.0024 * cos(cycle * 4) + 0.003 * run * step) + fatigue),
@@ -1933,6 +1940,7 @@ function makeActor(p) {
     waist: 0,
     still: 0,
     planted: 0,
+    sample: new Float32Array(15),
     x: p.x,
     z: p.z,
     walk: (Math.abs(p.x * 0.37 + p.z * 0.19) % 1) * tau,
@@ -2051,7 +2059,7 @@ function updateActor(dt, a, p, t) {
   u.pace = damper(u.pace, alive ? speed : 0, 18, dt);
   u.motion = damper(u.motion, alive ? min(1, speed / 1.8) : 0, 16, dt);
   u.run = damper(u.run, p.sprint && !p.aim && !p.reloading ? 1 : 0, 11, dt);
-  const cadence = clamp(1.58 + u.pace * 0.36 + u.identity * 0.087, 1.6, 4.07);
+  const cadence = strideRate(u.pace);
   // Let the feet follow the heading with a lag. Weight shifts on an idle
   // pivot before the torso turns back to cover the new direction.
   u.waist = damper(clamp(u.waist - angle(yaw - (u.facing ?? yaw)), -0.57, 0.57), 0, 3.4 + u.motion * 6, dt);
@@ -2065,7 +2073,7 @@ function updateActor(dt, a, p, t) {
     p.aim ? 23 : 8,
     dt,
   );
-  u.walk = (u.walk + dt * PI * cadence * min(1, u.pace * 2.6) * (1 - 0.7 * u.air)) % tau;
+  u.walk = (u.walk + dt * PI * cadence * (1 - 0.7 * u.air)) % tau;
   const gun = stats(WEAPONS[p.weapon], p.build);
   u.sight = damper(u.sight, p.aim && alive && !p.reloading ? 1 : 0, 14 * gun.ads, dt);
   u.tilt = damper(u.tilt, clamp(p.pitch || 0, -0.7, 0.7), 17, dt);
@@ -2095,13 +2103,10 @@ function updateActor(dt, a, p, t) {
   u.inFlight = offFloor > 0.3;
   u.descent = max(0, -(p.vy || 0));
   u.impact = (u.impact || 0) * Math.exp(-dt * 9);
-  const hip =
-    0.922 -
-    u.impact -
-    0.344 * duck -
-    0.04 * stride +
-    (0.019 + run * 0.019) * cos(u.walk * 2 - 2.1) * stride * (1 - air) -
-    0.119 * slider;
+  const pose = samplePose(u.sample, u.walk / tau, u.pace, u.travel, duck, air, p.vy || 0);
+  const moving = stride * (1 - air);
+  const follow = Math.min(1, moving + air * (1 - fall));
+  const hip = 0.922 - u.impact - 0.344 * duck - 0.04 * stride + pose[1] * follow * 0.85 - 0.119 * slider;
   const progress = p.reloading > 0 ? 1 - p.reloading / gun.reload : 0;
   u.exchange = progress ? max(progress, min(progress + 0.03, u.exchange + dt / gun.reload)) : 0;
   const r = u.exchange,
@@ -2111,7 +2116,7 @@ function updateActor(dt, a, p, t) {
     pull = soft(0.236, 0.413, r) * (1 - soft(0.48, 0.648, r));
   const forward = u.travel,
     side = u.side;
-  const weight = sin(u.walk + 0.92) * stride * (1 - air);
+  const weight = clamp(-pose[0] * 23, -1, 1) * moving;
   const stagger = u.deathSide * fall;
   const turnLean = u.turn * 0.026 * (1 - fall);
   u.lean = damper(u.lean, -side * stride * 0.09 + turnLean, 10, dt);
@@ -2125,8 +2130,8 @@ function updateActor(dt, a, p, t) {
   const idle = casual * (1 - stride) * (1 - air);
   const shift = sin(t * 0.98 + u.breath) * idle;
   const cant = u.waist * (1 - fall);
-  const moveCycle = sin(u.walk + 0.41) * stride * (1 - air);
-  const headBob = cos(u.walk * 2 - 1.93) * stride * (1 - air);
+  const moveCycle = clamp(pose[2] * 8, -1, 1) * moving;
+  const headBob = clamp(pose[1] * 21, -1, 1) * moving;
   const scan = sin(t * 1.53 + u.breath) * 0.083 + sin(t * 0.62 + u.breath) * 0.136;
   b[0].position.set(
     -0.032 * weight + 0.038 * stagger + 0.019 * shift,
@@ -2139,13 +2144,13 @@ function updateActor(dt, a, p, t) {
     0.548 - 0.021 * u.sight - 0.007 * headBob,
     -0.038 - 0.027 * u.sight - 0.017 * run,
   );
-  const wind = 0.084 * weight * forward + 0.082 * side * stride;
-  b[0].rotation.set(0, wind + cant - 0.087 * idle, -0.029 * moveCycle + 0.018 * shift);
+  const wind = pose[2] * follow + 0.082 * side * stride;
+  b[0].rotation.set(0, wind + cant - 0.087 * idle, pose[3] * follow * 0.6 + 0.018 * shift);
   b[1].rotation.set(
     -0.158 +
       0.038 * casual +
       0.014 * breathing -
-      0.024 * headBob -
+      pose[6] * follow * 0.76 -
       u.impact * 0.59 -
       0.17 * duck -
       0.104 * run +
@@ -2154,14 +2159,15 @@ function updateActor(dt, a, p, t) {
       1.6 * fall -
       0.09 * collapse -
       0.08 * jolt,
-    -wind * 1.78 -
+    -wind +
+      pose[4] * follow * (0.76 - 0.54 * u.sight) -
       cant * 0.86 +
       0.203 * idle -
       0.037 * u.sight +
       0.049 * moveCycle * run +
       0.008 * breathing +
       0.09 * stagger,
-    u.lean + 0.038 * weight - 0.025 * shift + 0.21 * stagger,
+    u.lean + (pose[5] - 0.6 * pose[3]) * follow * 0.8 - 0.025 * shift + 0.21 * stagger,
   );
   b[2].rotation.set(
     0.124 -
@@ -2220,34 +2226,33 @@ function updateActor(dt, a, p, t) {
   );
   placeArm(b, true, reach, pull, run, fall);
   placeArm(b, false, reach, pull, run, fall);
-  // Stance moves the foot backwards at walking speed. During recovery it
-  // swings forward on an eased arc. Solve the two 42.4cm segments for each
-  // ankle, explicitly counter-rotating the sole while the foot bears weight.
-  const stance = clamp(0.656 - u.pace * 0.09, 0.203, 0.602);
-  const span = min(0.362, (u.pace * stance) / cadence) * stride * (1 - air);
+  // The recording supplies ankle targets. Resolve them against COW's
+  // shorter uniformed legs, heel clearance, live heading and floor height.
+  const backpedal = clamp(-forward * 2, 0, 1);
+  const lengthScale = clamp(0.73 + u.pace * 0.127, 0.66, 1.26);
+  const travelScale = forward * (1 - backpedal) + abs(forward) * backpedal;
   for (let i = 0; i < 2; i++) {
     const j = 4 + i * 3,
-      sgn = i * 2 - 1;
-    const phase = (u.walk / tau + i * 0.5) % 1;
-    const swing = max(0, (phase - stance) / (1 - stance));
-    const push = span * (phase < stance ? 1 - (2 * phase) / stance : 2 * swing * swing * (3 - 2 * swing) - 1);
-    const arc = sin(swing * PI) * stride * (1 - air);
-    const leading = sgn === u.deathSide;
-    const toe = arc * (-0.19 - 0.71 * cos(swing * PI)) * (0.31 + 0.68 * run);
-
+      sgn = i * 2 - 1,
+      o = 7 + i * 4,
+      leading = sgn === u.deathSide;
+    const toe = clamp(pose[o + 3], -1.04, 0.45) * follow;
+    const lift = Math.max(0, pose[o + 1] - 0.012) * follow;
+    const footClearance = Math.max(lift, 0.126 * Math.max(-sin(toe), 0));
     const plant = 0.096 + 0.003 * duck + 0.042 * u.planted * Number(sgn * turnLean < 0);
-    const vertical =
-      hip -
-      plant -
-      arc * (0.114 + 0.146 * run) * (0.96 + 0.55 * cos(swing * PI)) -
-      air * (leading ? 0.192 : 0.098);
+    const vertical = Math.max(0.12, hip - plant - footClearance);
+    const push = pose[o + 2] * moving * lengthScale;
     const sideStep =
-      sgn * (0.047 + 0.047 * duck + 0.022 * arc) + side * push * 0.68 + 0.031 * weight - 0.019 * shift;
+      sgn * (0.047 + 0.047 * duck) +
+      pose[o] * follow * 0.72 +
+      side * push * 0.69 * (1 - backpedal * 2) +
+      0.028 * weight -
+      0.019 * shift;
     const fore =
-      forward * push +
-      sgn * (0.102 + 0.022 * u.identity - 0.097 * stride) +
+      travelScale * push +
+      sgn * (0.102 + 0.022 * u.identity - 0.097 * stride) * (1 - air) +
       0.088 * duck +
-      0.2 * air * sgn +
+      air * (pose[o + 2] + sgn * 0.052) +
       slider * (leading ? 0.47 : -0.12);
     const h = Math.hypot(vertical, sideStep);
     const bend = Math.acos(clamp(Math.hypot(h, fore) / 0.848, 0.06, 0.999));
@@ -2262,7 +2267,7 @@ function updateActor(dt, a, p, t) {
     );
     b[j + 1].rotation.x = -1.05 * collapse - 2 * bend * (1 - fall) - (leading ? 0.96 : 0.28) * fall;
     b[j + 2].rotation.set(
-      (2 * bend - thigh + toe - air * 0.42) * (1 - fall) - 0.23 * fall,
+      (2 * bend - thigh + toe) * (1 - fall) - 0.23 * fall,
       footTurn - 0.24 * sgn * fall,
       -open * (1 - fall),
       'XYZ',

@@ -1,5 +1,5 @@
 // A new cache installs atomically before the previous shell is discarded.
-const cache = 'cow-web-060-1';
+const cache = 'cow-web-061-1';
 const assets = [
   '/',
   '/style.css',
@@ -13,12 +13,14 @@ const assets = [
   '/icon.svg',
   '/Barlow.woff2',
   '/foley.mp3',
+  '/strides.mp3',
   '/crosswind.mp3',
   '/tide.mp3',
   '/reports.mp3',
   ...[
     'front',
     'rooms',
+    'facades',
     'field',
     'metal_trash_can',
     'trashbag',

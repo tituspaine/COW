@@ -10,7 +10,7 @@ import {
   moveIndoors,
   interiorRay,
 } from './interiors.mjs';
-export const VERSION = '0.6.0';
+export const VERSION = '0.6.1';
 export const TICK = 1 / 20,
   LIMIT = 41,
   RADIUS = 0.39,

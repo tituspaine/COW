@@ -41,3 +41,32 @@ Poly Haven distributes these assets under [CC0](https://polyhaven.com/license). 
 ## Original material for 0.6.0
 
 The field.webp and rooms.webp atlases were made with OpenAI ImageGen for the fictional operators, fabrics and store fixtures. The crosswind.mp3 lobby theme, tide.mp3 harbour ambience and reports.mp3 weapon sounds were made with OpenAI Sound for this project.
+
+## 0.6.1 motion capture
+
+The data used in this project was obtained from mocap.cs.cmu.edu.
+The database was created with funding from NSF EIA-0196217.
+
+[CMU Graphics Lab](https://mocap.cs.cmu.edu/) permits use in games, including commercial products. Do not sell the motion data itself, including converted files. Bruce Hahne's BVH conversion is available from the [una-dinosauria mirror](https://github.com/una-dinosauria/cmu-mocap). This repository contains a small set of derived motion curves fitted to COW's leg segments and upper-body rig. Raw BVH files are excluded.
+
+| Game movement | Source BVH in the mirror's data directory | Frame interval, end excluded |
+| --- | --- | --- |
+| Walk | 035/35_01.bvh | 116–250 |
+| Jog | 002/02_03.bvh | 32–126 |
+| Sprint | 127/127_07.bvh | 48–125 |
+| Step back | 132/132_13.bvh | 421–586 |
+| Crouched walk | 136/136_09.bvh | 550–702 |
+| Jump | 016/16_01.bvh | 115–193 |
+
+To reproduce src/capture-data.mjs put those six BVH files in one local directory. Use Python with NumPy and SciPy to run `python scripts/retarget.py /path/to/files > src/capture-data.mjs`. The cropped samples are normalized to a measured actor basis. Joint angles and positions use milliradians and millimetres. The game interpolates the clips into ankle and body targets, then resolves joint angles. It retains the original weapon-specific hand controls, slides, reloads and reactions.
+
+## Street surfaces and building details
+
+The facades.webp atlas uses [CC0](https://polyhaven.com/license) materials from Poly Haven. Diffuse, normal and occlusion maps were combined offline for mobile rendering.
+
+- [Painted Worn Brick](https://polyhaven.com/a/painted_worn_brick) by Dimitrios Savva
+- [Blue Plaster Weathered](https://polyhaven.com/a/blue_plaster_weathered), [Red Plaster Weathered](https://polyhaven.com/a/red_plaster_weathered) and [Worn Mossy Plaster Wall](https://polyhaven.com/a/worn_mossy_plasterwall) by Amal Kumar
+
+## Footsteps and impacts
+
+strides.mp3 packs 28 trimmed CC0 effects. Kenney created [Impact Sounds](https://kenney.nl/assets/impact-sounds) and [RPG Audio](https://kenney.nl/assets/rpg-audio), sourced through Boyquotes' [Impact](https://github.com/Boyquotes/kenney-impact-sounds-for-godot/tree/999dd1684873f8b020a3aa5b26e713da21688924) and [RPG](https://github.com/Boyquotes/kenney-rpg-audio-for-godot/tree/22eb79bb843bbcadcaa6ed119353a33265ffad11) archives. The wood, mud and gravel recordings by TinyWorlds and the sand footsteps by Fantozzi came from [Footfall](https://github.com/sh-ayu/Footfall/blob/2b1c5107307a1c9a51569feec51f9bc88711b083/resource_packs/FootfallSounds/CREDITS.md).

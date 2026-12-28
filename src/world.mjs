@@ -1,4 +1,4 @@
-import { bakeSun } from './sun.mjs';
+import { bakeSun, receiveSun, shadeWeapon } from './sun.mjs';
 import { waterfront } from './waterfront.mjs';
 import { BUILDINGS, nearBuilding } from './interiors.mjs';
 import * as T from 'three';
@@ -127,7 +127,7 @@ export class World {
     scene.fog = new T.FogExp2(snow ? 0xc3cedb : 0x9cabb4, 0.012);
     scene.add(new T.HemisphereLight(0xe2efff, 0x73665a, 2.26));
     let sun = new T.DirectionalLight(0xffe4bd, 2.8);
-    sun.position.set(-8, 9, -6);
+    sun.position.set(-112, 138, -92);
     scene.add(sun);
     this.floor = terrain(scene, name);
     this.harbor = name === 'crossing' ? waterfront(scene) : null;
@@ -173,6 +173,8 @@ export class World {
       yaw: 0,
       hp: 100,
     });
+    receiveSun(ghost.userData.model.material, this.sunTarget.lightRig);
+    shadeWeapon(this.weaponRig, this.camera, this.sunTarget.lightRig);
     this.camera.position.set(0, 1.63, 34);
     this.camera.rotation.set(0, 0, 0);
     this.weaponRig.position.set(0.2, -0.2, -0.28);
@@ -182,6 +184,14 @@ export class World {
         r.compileAsync(this.scene, this.camera),
         r.compileAsync(this.weaponScene, this.weaponCamera),
       ]);
+    // On a cold map switch, WebGL compilation may finish before the new
+    // photo layers decode. Keep the loading screen up briefly to avoid
+    // rendering an untextured black sky or street on the first frame.
+    const maps = this.floor.material.uniforms;
+    const until = performance.now() + 1750;
+    while (current() && performance.now() < until && (!maps.road.value.image || !maps.env.value.image)) {
+      await new Promise((done) => setTimeout(done, 20));
+    }
     if (!current()) return;
     r.autoClear = true;
     r.render(this.scene, this.camera);
@@ -467,14 +477,15 @@ export class World {
     const t = performance.now() * 0.001,
       cam = this.camera;
     let movement = clamp(Math.hypot(me.vx || 0, me.vz || 0) / 4.55, 0, 1);
-    this.bob += dt * (me.sprint ? 15 : 10.8) * movement;
+    // Use the last sampled pelvis offset, keeping the view free of high-frequency head shake.
+    const stride = this.motion?.sample;
+    const bounce = clamp((stride?.[1] || 0) * 0.435, -0.021, 0.021);
+    const balance = clamp((stride?.[0] || 0) * 0.15, -0.005, 0.005);
     this.death = damp(this.death, me.hp <= 0 ? 1 : 0, 7.5, dt);
     this.duck = damp(this.duck, me.crouch || me.slide > 0 ? 0.38 : 0, 17, dt);
     const gun = stats(WEAPONS[me.weapon], me.build);
     this.aimBlend = damp(this.aimBlend, +(inp.aim && me.hp > 0 && !me.reloading), 16 * gun.ads, dt);
-    let bob = reduced
-      ? 0
-      : (Math.sin(this.bob) * 0.022 * movement + 0.002 * Math.sin(t * 2)) * (1 - this.aimBlend);
+    let bob = reduced ? 0 : (bounce * movement + 0.002 * Math.sin(t * 2)) * (1 - this.aimBlend);
     const feet = me.y || 0;
     const canSmooth = me.grounded && me.id === this.lastView && Math.abs(this.lastY - feet) < 0.46;
     this.lastY = canSmooth ? damp(this.lastY, feet, 21, dt) : feet;
@@ -484,7 +495,7 @@ export class World {
       this.roll,
       reduced
         ? 0
-        : -(inp.x || 0) * 0.016 - movement * Math.sin(this.bob * 0.5) * 0.004 - (me.slide > 0 ? 0.09 : 0),
+        : -(inp.x || 0) * 0.016 - movement * balance * (1 - this.aimBlend) - (me.slide > 0 ? 0.09 : 0),
       12,
       dt,
     );
@@ -555,8 +566,13 @@ export class World {
     this.poseVolume.setFromProjectionMatrix(
       this.viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
     );
-    for (const p of players) {
-      if (p.id === me.id) continue;
+    const castNearby = this.quality !== 'low' && this.scale > 0.84;
+    for (const state of players) {
+      // The local body only contributes its silhouette. Position it from
+      // predicted coordinates instead of making the shadow trail the camera.
+      const self = state.id === me.id;
+      if (self && !castNearby) continue;
+      const p = self ? me : state;
       let actor = this.actors.get(p.id);
       if (actor && (actor.userData.team !== p.team || actor.userData.weapon !== p.weapon)) {
         release(actor);
@@ -566,31 +582,33 @@ export class World {
       actor ??= this.makeActor(p);
       let u = actor.userData,
         pos = actor.position;
-      if (u.life !== p.life || Math.hypot(p.x - pos.x, p.z - pos.z) > 5) {
+      if (self || u.life !== p.life || Math.hypot(p.x - pos.x, p.z - pos.z) > 5) {
         pos.x = p.x;
         pos.z = p.z;
-        actor.rotation.y = p.yaw;
+        actor.rotation.y = self ? inp.yaw : p.yaw;
         u.life = p.life;
       }
       // Correct the interpolation lag for moving actors. A short, bounded
       // lead decays on packet loss and never advances a body for a full gap.
       const lead =
-        !p.disconnected && p.hp > 0 ? Math.max(0, Math.min(0.044, 0.11 - (this.packetAge || 0))) : 0;
+        !self && !p.disconnected && p.hp > 0 ? Math.max(0, Math.min(0.044, 0.11 - (this.packetAge || 0))) : 0;
       pos.x = damp(pos.x, p.x + lead * (p.vx || 0), 18, dt);
       pos.z = damp(pos.z, p.z + lead * (p.vz || 0), 18, dt);
-      actor.rotation.y += angle(p.yaw - actor.rotation.y) * (1 - Math.exp(-dt * 17));
+      if (!self) actor.rotation.y += angle(p.yaw - actor.rotation.y) * (1 - Math.exp(-dt * 17));
       // Keep tracking every body, but skin only visible poses. At long range
       // interpolate the world transform every frame and amortize bone updates.
       const probe = this.poseBounds;
       probe.center.set(pos.x, (p.y || 0) + 0.9, pos.z);
-      const inView = this.poseVolume.intersectsSphere(probe);
+      const inView = self || this.poseVolume.intersectsSphere(probe);
       const distant = probe.center.distanceToSquared(cam.position) > 38 * 38 && this.aimBlend < 0.5;
       u.deferred = Math.min(0.15, (u.deferred || 0) + dt);
       if (inView && (!actor.visible || !distant || u.deferred >= 0.032 || u.hp !== p.hp)) {
         this.updateActor(u.deferred, actor, p, t);
         u.deferred = 0;
       }
-      actor.visible = inView;
+      if (inView) receiveSun(u.model.material, this.sunTarget.lightRig);
+      actor.visible = inView && !self;
+      u.shadowOnly = self;
       u.seen = this.frame;
     }
     for (const [id, a] of this.actors)
@@ -601,6 +619,8 @@ export class World {
       }
     let renderer = this.renderer;
     renderer.autoClear = true;
+    shadeWeapon(this.weaponRig, cam, this.sunTarget.lightRig);
+    this.sunTarget.lightRig.moving.render(renderer, cam, this.actors, castNearby);
     this.reflection();
     renderer.render(this.scene, cam);
     if (me.hp > 0) {

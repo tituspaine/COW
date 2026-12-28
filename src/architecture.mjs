@@ -76,6 +76,8 @@ export function rooms({ scene, photo, box, beam, sign, front }) {
       aidReady,
       addresses: { value: lettering() },
       inventory: { value: photo('rooms') },
+      facades: { value: photo('facades') },
+      plot: { value: new Float32Array(BUILDINGS.flatMap((b) => [b.x, b.z, b.w * 0.5, b.d * 0.5])) },
       flash: { value: flash },
       flashBuilding,
       fittings: { value: photo('fittings') },
@@ -87,8 +89,11 @@ export function rooms({ scene, photo, box, beam, sign, front }) {
    uniform float voltage[${BUILDINGS.length}];
    uniform float aidReady[${BUILDINGS.length}];
    uniform float flashBuilding;varying float acceptsFlash;
+   uniform vec4 plot[${BUILDINGS.length}];
+   varying vec4 address;varying float current;
    varying vec3 light;varying vec2 st;varying float kind;varying vec3 pos;
    void main(){pos=position;st=uv;kind=tile;
+    address=plot[int(circuit.x)];current=voltage[int(circuit.x)];
     bool lamp=abs(tile-10.)<.4 || abs(tile-16.)<.4;
     acceptsFlash=lamp?0.:(circuit.y==0.?float(flashBuilding<0.):float(abs(circuit.x-flashBuilding)<.5));
     float loss=(1.-voltage[int(circuit.x)])*circuit.y;
@@ -99,8 +104,14 @@ export function rooms({ scene, photo, box, beam, sign, front }) {
     gl_Position=projectionMatrix*viewMatrix*vec4(pos,1.);}`,
     fragmentShader: `varying vec3 light;varying vec2 st;varying float kind;varying vec3 pos;uniform sampler2D albedo,cement,market,fittings,addresses,inventory;
     uniform vec4 flash;varying float acceptsFlash;
+    uniform sampler2D facades; varying vec4 address;varying float current;
     void main(){vec3 c;
-      if(kind>19.5) {
+      if(kind>51.5) {
+        float cell=floor(kind-51.5);
+        vec2 base=vec2(mod(cell,2.),1.-floor(cell*.5))*.5;
+        vec2 uv=base+.00391+fract(st)*.49218;
+        c=textureGrad(facades,uv,dFdx(st)*.49218,dFdy(st)*.49218).rgb;
+      }else if(kind>19.5) {
         float index=floor(kind-19.5);
         vec2 uv=vec2(.5*mod(index,2.),1.-(1.+floor(index*.5))*.0625);
         c=texture2D(addresses,uv+vec2(.002,.002)+st*vec2(.496,.0585)).rgb;
@@ -127,6 +138,52 @@ export function rooms({ scene, photo, box, beam, sign, front }) {
         c=textureGrad(albedo,uv,dFdx(st)*.488,dFdy(st)*.488).rgb;
       }
       vec3 lit=c*light;
+      // Coordinates remain continuous across individual faces and fixtures.
+      // Shade by the closest lamp and doorway, never the neighboring plot.
+      vec2 rel=pos.xz-address.xy;
+      vec2 edge=address.zw-abs(rel);
+      float h=mod(pos.y+.008,3.2);
+      bool interior=min(edge.x,edge.y)>.014 && pos.y<6.38;
+      if(abs(kind-10.)>.45 && abs(kind-16.)>.45) {
+        if(interior){
+          vec3 fromLamp=vec3(rel.x-.65,h-2.84,edge.y-1.73);
+          float lamp=current/(1.+dot(fromLamp,fromLamp)*.39);
+          float corner=min(edge.x,edge.y);
+          float contact=min(h,3.045-h);
+          float seam=.74+.26*smoothstep(.01,.63,max(contact,0.)+corner);
+          float ground=1.-smoothstep(.18,.52,h);
+          float alcove=1.-smoothstep(.02,.54,corner);
+          vec2 pane=vec2(address.z-rel.x,abs(rel.y)-2.35);
+          vec2 door=vec2(rel.x,edge.y);
+          float daylight=pos.y<-.05?0.:
+             max(1./(1.+.39*dot(pane,pane)),1./(1.+.36*dot(door,door)));
+          vec3 tint=pos.y<-.05?vec3(.47,.74,.86):vec3(1.,.72,.44);
+          lit*=seam*(.822+.101*daylight-.112*alcove*ground);
+          lit+=c*(tint*(.54*lamp)+vec3(.18,.224,.26)*daylight);
+          // An elongated light reflection on the varnished timber landing.
+          if(abs(kind-2.)<.4 && h<.05 && cameraPosition.y>pos.y){
+            float r=2.84/(2.84+cameraPosition.y-pos.y);
+            vec2 dp=mix(fromLamp.xz,vec2(cameraPosition.x-pos.x,
+              (pos.z-cameraPosition.z)*sign(rel.y)),r);
+            dp.y*=2.45;
+            lit+=current*vec3(.132,.087,.048)/(1.+dot(dp,dp)*2.6);
+          }
+        }else if(kind<8. || kind>51.5){
+          // Rain-soaked masonry, deeper under the parapet and near soil.
+          float wet=1.-smoothstep(.07,.88,pos.y+.16*c.g);
+          float lip=1.-smoothstep(.01,.47,3.2-h);
+          // Mineral deposits from the two ends of the upper windowsill.
+          float run=1.-smoothstep(.016,.133,abs(abs(rel.x)-1.24));
+          float deposit=run*smoothstep(1.9,3.69,pos.y)*step(pos.y,3.69)*step(edge.y,.021);
+          lit*=1.-deposit*(.085+.139*c.g);
+          lit*=vec3(1.)-wet*vec3(.285,.236,.207)-lip*.17;
+          if(pos.y<3.2 && edge.y<.1) {
+            vec2 l=vec2(abs(rel.x)-1.52,(pos.y-2.19)*.79);
+            float sconce=current/(1.+8.3*dot(l,l));
+            lit+=vec3(.40,.225,.091)*sconce*(.35+c.r);
+          }
+        }
+      }
       if(flash.w>0.){
         vec3 delta=flash.xyz-pos;
         float d2=max(.001,dot(delta,delta));
@@ -176,6 +233,30 @@ export function rooms({ scene, photo, box, beam, sign, front }) {
       D = b.d / 2,
       side = Math.sign(Z);
     const accent = b.accent;
+    const profile = [
+      [0, 52],
+      [4, 53],
+      [5, 55],
+      [54, 54],
+      [52, 4],
+      [0, 55],
+      [0, 52],
+      [55, 54],
+      [52, 0],
+      [53, 53],
+      [4, 54],
+      [0, 53],
+      [55, 52],
+      [5, 5],
+      [52, 55],
+      [54, 0],
+      [55, 4],
+      [0, 54],
+      [5, 53],
+      [54, 52],
+      [53, 4],
+      [52, 54],
+    ][b.id];
     // Lamp lenses and cabinet faces join the existing static building mesh.
     function lens(x, y, z, w, h, d, color, power, halo, isAid = false) {
       const start = verts.length / 3;
@@ -453,6 +534,10 @@ export function rooms({ scene, photo, box, beam, sign, front }) {
           floor = p.kind === 'floor',
           roof = floor && p.y > 6;
         let tex = outer ? [0, 4, 5, 4, 0, 5, 4][b.id % 7] : 1;
+        if (outer && !ny) {
+          // Ground-floor joins, factory wings and upper stucco differ by address.
+          tex = profile[Number(p.y >= LEVEL - 0.17)];
+        }
         if (ny || floor || step || p.kind === 'rail') tex = 3;
         if ((floor && ny > 0 && !roof && !sub) || (step && !sub)) tex = 2;
         const facing = nx ? -nx * z : nz * x;
@@ -464,7 +549,13 @@ export function rooms({ scene, photo, box, beam, sign, front }) {
           if (sub || X < -45 || (p.y < LEVEL && b.id % 3 === 1)) tex = 6;
           else if ((Math.abs(Z) > 46 && p.y >= LEVEL) || b.id % 4 === 0) tex = 7;
         }
-        if (tex === 1 || tex > 5) V = 0.015 + 0.97 * V + 0.03 * Math.floor((p.y + 0.02) / LEVEL);
+        if (tex > 51) {
+          const size = tex === 52 ? 2.43 : 3.52;
+          U = facing / size + b.id * 0.164;
+          V = y / size + b.id * 0.651;
+        }
+        if (tex === 1 || tex === 6 || tex === 7)
+          V = 0.015 + 0.97 * V + 0.03 * Math.floor((p.y + 0.02) / LEVEL);
         uv.push(U, V);
         tile.push(tex);
         const edge = Math.min(W - Math.abs(x - X), D - Math.abs(z - Z));
@@ -486,7 +577,7 @@ export function rooms({ scene, photo, box, beam, sign, front }) {
           (floor && top ? Math.min(1, 0.68 + Math.max(edge, 0) * 0.25) : 1) *
           (ny < 0 ? 0.74 : 1) *
           (ny === 0 && faces.getY(i) < 0 && !step ? 0.78 : 1);
-        const v = light * ao * (tex === 4 ? 0.85 : tex === 7 ? 1.39 : 1);
+        const v = light * ao * (tex === 4 ? 0.85 : tex === 7 ? 1.39 : tex > 51 ? 0.83 : 1);
         const warm = outer ? 0 : b.id % 3 === 1 ? 0.04 : 0.105;
         shade.push(
           v * (1 + warm) + glow,
@@ -558,6 +649,101 @@ export function rooms({ scene, photo, box, beam, sign, front }) {
       box(X + s * W, 0.0, Z, 0.14, 0.28, D * 2, 0x71756f, 'concrete_wall_007', 2, 1.26);
     }
     const enter = Z - side * D;
+    // Wall-mounted louvres, hoods and sash reveals stay clear of the
+    // breakable window. The sill remains the actual 58 cm climb surface.
+    const frameTint = [0x3c4b4b, 0x356965, 0x3c5043, 0x435362][b.trade];
+    const shutter = b.trade === 2 || b.trade === 1 || b.id === 11;
+    const ribbon = b.id % 3 === 2;
+    for (const facing of [-side, side]) {
+      const frontZ = Z + facing * D;
+      if (shutter) {
+        const span = b.trade === 1 ? 0.56 : 0.73;
+        for (const dir of [-1, 1]) {
+          const x = X + dir * (1.29 + span * 0.5);
+          box(x, 3.77, frontZ + facing * 0.072, span, 2.04, 0.085, frameTint);
+          for (const a of [-1, 1])
+            box(x + a * (span * 0.5 - 0.037), 3.75, frontZ + facing * 0.129, 0.072, 2.09, 0.052, 0x708579);
+          for (let j = 0; j < 9; j++)
+            box(x, 3.8 + j * 0.23, frontZ + facing * 0.137, span - 0.133, 0.078, 0.055, 0x66766b);
+        }
+      } else {
+        // Recessed plaster courses and hood flashing on old tenement windows.
+        for (const j of [-1, 1])
+          box(
+            X + j * 1.25,
+            3.73,
+            frontZ + facing * 0.04,
+            0.156,
+            2.19,
+            0.103,
+            0xcabca1,
+            'concrete_slab_wall_02',
+            2,
+            1.63,
+          );
+      }
+      const head = facing === -side && ribbon ? 0.45 : 0.14;
+      box(X, 5.92, frontZ + facing * head * 0.5, 2.81, 0.128, head + 0.035, ribbon ? frameTint : 0xbaa990);
+      box(X, 5.87, frontZ + facing * (head + 0.02), 2.86, 0.067, 0.081, 0x565044);
+      box(X, 3.647, frontZ + facing * 0.101, 2.69, 0.081, 0.266, 0x837560);
+      if (b.trade === 0 || b.trade === 3) {
+        const x = X + (b.id % 2 ? 1 : -1) * (W - 1.32);
+        // A gridded air vent beside the upstairs window.
+        box(x, 4.12, frontZ + facing * 0.083, 0.91, 0.65, 0.17, 0xc0b399);
+        box(x, 4.17, frontZ + facing * 0.179, 0.69, 0.54, 0.03, 0x252e2d);
+        for (let j = 0; j < 5; j++)
+          box(x, 4.19 + j * 0.104, frontZ + facing * 0.212, 0.71, 0.038, 0.06, 0x756d5d);
+        box(x - 0.29, 3.34, frontZ + facing * 0.067, 0.059, 0.78, 0.094, 0x564e44);
+      }
+    }
+    if (ribbon || b.trade === 2) {
+      for (const sign of [-1, 1]) box(X, 6.78, Z + sign * D, 2 * W + 0.24, 0.125, 0.19, frameTint);
+    }
+    // The blank stairwell wall faces the west lane. Mount the actual
+    // street name and number on this face for navigation from the alley.
+    const wallX = X - W - 0.026;
+    const panelZ = Z - side * (D - 3.07);
+    const panelY = b.trade === 0 ? 4.15 : 2.11;
+    box(wallX, panelY - 0.055, panelZ, 0.093, 0.64, 4.24, 0x3f453c);
+    {
+      const base = verts.length / 3;
+      for (const [u, v] of [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        [0, 1],
+      ]) {
+        verts.push(wallX - 0.054, panelY + 0.53 * v, panelZ + 4.13 * (u - 0.5));
+        uv.push(u, v);
+        shade.push(1.07, 1.04, 0.99);
+        tile.push(20 + b.id);
+        circuit.push(b.id, 0);
+      }
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+    for (const s of [-1, 1]) {
+      const z = panelZ + s * 1.46;
+      box(wallX - 0.11, panelY + 0.83, z, 0.34, 0.043, 0.058, 0x434346);
+      box(wallX - 0.24, panelY + 0.76, z, 0.18, 0.091, 0.37, 0x273b3d);
+      lens(wallX - 0.24, panelY + 0.725, z, 0.12, 0.04, 0.29, 0xfee4ae, 1.57);
+    }
+    if (b.trade === 1) {
+      const x = X + side * (W - 0.69);
+      box(x, 3.58, enter - side * 0.115, 0.81, 0.82, 0.185, 0x12443b);
+      for (const upright of [true, false])
+        lens(
+          x,
+          upright ? 3.66 : 3.89,
+          enter - side * 0.23,
+          upright ? 0.194 : 0.64,
+          upright ? 0.64 : 0.194,
+          0.049,
+          0x97ffc7,
+          1.75,
+          null,
+          true,
+        );
+    }
     // Shallow display cases on solid wall panels beside the open street door.
     const retail = Math.abs(Z) > 46 || (b.id % 4 === 0 && !b.basement);
     if (retail) {
@@ -570,7 +756,14 @@ export function rooms({ scene, photo, box, beam, sign, front }) {
         // stalls on the market streets and use stock panels on the others.
         if (b.trade === 2) front(x, z, -side, 0, 0.12, span, 2.34, 2 + Number(j > 0), 1.32, 'market');
         else {
-          plaque(x, 0.12, z, span, 2.34, -side, 11 + b.trade, 1.04, false);
+          plaque(x, 0.12, z, span, 2.34, -side, 11 + b.trade, j < 0 ? 0.94 : 1.09, false);
+          // The second window is a close view of another portion of stock.
+          if (j > 0) {
+            for (let i = uv.length - 8; i < uv.length; i += 2) {
+              uv[i] = uv[i] * 0.68 + 0.085;
+              uv[i + 1] = uv[i + 1] * 0.78 + 0.2;
+            }
+          }
           for (const k of [-1, 1])
             box(x + k * span * 0.18, 0.12, z - side * 0.034, 0.046, 2.34, 0.042, 0x344240);
           box(x, 1.19, z - side * 0.034, span, 0.062, 0.045, 0x344240);
@@ -759,23 +952,37 @@ function makeOpenings(scene, photo, voltage) {
     const mat = new T.ShaderMaterial({
       transparent: glass,
       depthWrite: !glass,
-      uniforms: { voltage, albedo: { value: photo(glass ? 'quay' : 'interior') } },
+      uniforms: {
+        voltage,
+        albedo: { value: photo(glass ? 'quay' : 'interior') },
+        ...(glass
+          ? { sky: { value: photo('harbor-sky') }, smear: { value: photo('concrete_wall_007') } }
+          : {}),
+      },
       vertexShader: `varying vec2 st;varying vec3 pos;varying float shade;
      ${glass ? '' : `attribute float address;uniform float voltage[${BUILDINGS.length}];`}
      void main(){st=uv;pos=(instanceMatrix*vec4(position,1.)).xyz;
         ${glass ? 'shade=1.;' : 'shade=normal.z*pos.z<0.?voltage[int(address)]:1.;'}
         gl_Position=projectionMatrix*viewMatrix*vec4(pos,1.);}`,
-      fragmentShader: `uniform sampler2D albedo;varying vec2 st;varying vec3 pos;varying float shade;
+      fragmentShader: `uniform sampler2D albedo,sky,smear;varying vec2 st;varying vec3 pos;varying float shade;
      void main(){${
        glass
          ? `
        vec3 ray=normalize(pos-cameraPosition);
-       vec2 uv=fract(st*.91+vec2(ray.x+ray.z,ray.y)*.18);
-       vec3 col=texture2D(albedo,uv*.486+vec2(.505,.504)).rgb;
+       vec3 n=normalize(cross(dFdx(pos),dFdy(pos)));
+       vec3 bounce=reflect(ray,n);
+       float angle=abs(dot(n,ray));
+       vec2 uv=fract(vec2(bounce.x+bounce.z,bounce.y)*.42+pos.xy*.021);
+       vec3 block=texture2D(albedo,uv*.486+vec2(.505,.504)).rgb;
+       vec3 cloud=texture2D(sky,vec2(.41+.34*(bounce.x-bounce.z),.505+.34*bounce.y)).rgb;
        vec2 s=abs(st-.5);
-       float ledge=step(min(s.x,abs(s.y-.24)),.011)+step(.474,max(s.x,s.y));
-       float shine=.31+.16*abs(ray.y)+.16*smoothstep(.74,.88,fract(st.x*.77+st.y*.52));
-       gl_FragColor=ledge>.5?vec4(.13,.157,.148,.95):vec4(col*.92+vec3(.13,.23,.297),shine);
+       float dust=texture2D(smear,st*vec2(.84,.34)).r;
+       float rim=max(s.x,s.y);
+       float ledge=step(min(s.x,abs(s.y-.24)),.010)+step(.477,rim);
+       float fresnel=pow(1.-angle,3.);
+       float shine=.17+.46*fresnel+.14*smoothstep(.41,.48,rim)+.18*dust;
+       vec3 col=mix(block,cloud,smoothstep(.02,.37,bounce.y));
+       gl_FragColor=ledge>.5?vec4(.11,.157,.148,.95):vec4(col*.91+vec3(.048,.105,.135),shine);
      `
          : `
        vec3 col=texture2D(albedo,vec2(.505,.004)+.489*st).rgb;
