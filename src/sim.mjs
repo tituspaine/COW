@@ -1,3 +1,4 @@
+import { solids } from './parked.mjs';
 import { cleanBuilds, stats } from './armory.mjs';
 import { cleanGear, readGear } from './gear.mjs';
 import { kickRecoil, restRecoil, settleRecoil } from './recoil.mjs';
@@ -13,7 +14,7 @@ import {
   moveIndoors,
   interiorRay,
 } from './interiors.mjs';
-export const VERSION = '0.10.1';
+export const VERSION = '0.11.0';
 // The world advances 60 times a second. Inputs and snapshots travel at 30.
 export const RATE = 60,
   TICK = 1 / RATE,
@@ -277,6 +278,7 @@ export const MAPS = {
     ],
   },
 };
+for (const name of Object.keys(MAPS)) MAPS[name].blocks.push(...solids(name));
 // Collision, projectile tests, navigation and local prediction share one immutable
 // geometry per shutter mask. Match state contains hit points, never shared edits.
 const crossingMaps = Array.from({ length: 4 }, (_, mask) =>

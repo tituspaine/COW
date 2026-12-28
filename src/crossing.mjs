@@ -1,3 +1,4 @@
+import { kitReady } from './props.mjs';
 import { rooms } from './architecture.mjs';
 // Last Crossing. Distances in metres. Structural footprints come from the
 // authority. All other geometry is finish work or lies outside the playspace.
@@ -137,7 +138,12 @@ export function buildQuay({ scene, map, rn, box, wall, face, beam, lights, floor
   for (let z = -72; z <= 72; z += 4) box(-84.19, 0.7, z, 0.132, 0.72, 0.14, iron);
   box(-84.19, 1.31, 0, 0.067, 0.08, 144, iron);
   // Covered ferry concourse with arched clerestories and an open grab rail.
-  for (const [x, z, w, d, h, kind] of map.blocks) {
+  for (const [x, z, w, d, h, kind, id] of map.blocks) {
+    if (typeof id === 'string') {
+      if (!kitReady()) box(x, 0, z, w, h, d, 0x4a545a);
+      continue;
+    }
+    if (kitReady() && (kind === 'container' || (kind === 'crate' && w < 3.1))) continue;
     if (kind === 'shutter' || (kind === 'barrier' && Math.min(w, d) <= 1.4 && x < -18)) continue;
     const side = Math.sign(z) || 1;
     if (kind === 'warehouse') {

@@ -328,7 +328,7 @@ export function createEffects(scene, theme) {
           kind = k;
           break;
         }
-    const metal = kind === 'container' || kind === 'shutter' || kind === 'cabinet',
+    const metal = kind === 'container' || kind === 'car' || kind === 'shutter' || kind === 'cabinet',
       timber = kind === 'crate' || kind === 'door';
     if (surface !== 'glass')
       stamp(marks, x, y, z, ...n, (metal ? 0.1 : 0.16) * rand(0.75, 1.2) * (small ? 0.7 : 1), metal ? 1 : 0, timber ? 0 : 1);

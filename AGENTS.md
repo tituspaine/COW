@@ -44,3 +44,5 @@ must stay free: CC0 or self-made assets, and no paid services.
 - `src/effects.mjs`: every explosion, fire, smoke, spark and mark.
 - Film movement with `node tools/shots.mjs <folder> walk sprint slide crouch jump reload death`.
 - After a deploy, open `/network-check` on the live site.
+- `src/parked.mjs` is collision shared by client and server. Change it only together with a version bump and `test/parked.test.mjs`.
+- `tools/kit`: `bakekit.py 2048 10`, then `composekit.py`. It reuses helpers from `tools/soldier`.

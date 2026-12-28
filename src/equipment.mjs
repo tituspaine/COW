@@ -2437,7 +2437,7 @@ function placeArm(b, left, reach, pull, run, fall, pistol, action) {
   else wristAt.set(0.096, -0.091, -0.28);
   wristAt.applyQuaternion(gun.quaternion).add(gun.position);
   if (left && action) wristAt.lerp(neutral.set(-0.175 + 0.069 * action, 0.49 + 0.18 * action, -0.61), action);
-  if (fall > 0 && left) wristAt.lerp(neutral.set(-0.47, 0.16, 0.13), fall);
+  if (fall > 0 && left) wristAt.lerp(gun.userData.face ? neutral.set(-0.38, 0.6, -0.1) : neutral.set(-0.47, 0.16, 0.13), fall);
   armDir.subVectors(wristAt, upper.position);
   const l1 = fore.position.length(),
     l2 = wrist.position.length();
@@ -2521,9 +2521,18 @@ function updateActor(dt, a, p, t) {
   u.tilt = damper(u.tilt, clamp(p.pitch || 0, -0.7, 0.7), 17, dt);
   u.duck = damper(u.duck, alive && p.crouch ? 1 : 0, 15, dt);
   u.slide = damper(u.slide, alive && p.slide > 0 ? 1 : 0, 15, dt);
-  u.fall = alive ? 0 : min(1, u.fall + dt * 1.52);
-  if (p.hp < u.hp) u.hit = 1;
-  u.hit *= Math.exp(-dt * 12);
+  if (!alive && !u.fall) {
+    // Two in five go down on their face. Runners pitch the way they moved.
+    const roll = abs(sin((p.life || 1) * 12.9898 + u.identity * 78.233)) * 5;
+    u.fallDir = u.pace > 2.4 ? (u.travel > 0.2 ? -1 : 1) : roll < 2 ? -1 : 1;
+    u.deathSide = roll % 1 < 0.5 ? -1 : 1;
+  }
+  u.fall = alive ? 0 : min(1, u.fall + dt * (1.4 + 0.3 * abs(u.identity)));
+  if (p.hp < u.hp) {
+    u.hit = min(1.5, 0.55 + (u.hp - p.hp) * 0.018);
+    u.hitSide = u.hitSide > 0 ? -1 : 1;
+  }
+  u.hit *= Math.exp(-dt * 8.5);
   u.hp = p.hp;
   if (p.firing > u.previousFire) u.fire = 1;
   else u.fire *= Math.exp(-dt * 24);
@@ -2556,6 +2565,9 @@ function updateActor(dt, a, p, t) {
     breathing = sin(t * (1.52 + u.identity * 0.32) + u.breath) * (1 - fall) * (1 - stride);
   const reach = soft(0.068, 0.222, r) * (1 - soft(0.685, 0.875, r)),
     pull = soft(0.236, 0.413, r) * (1 - soft(0.48, 0.648, r));
+  const down = u.fallDir || 1,
+    face = down < 0 ? 1 : 0,
+    sting = (u.hitSide || 1) * u.hit * (1 - fall);
   const forward = u.travel,
     side = u.side;
   const weight = clamp(-pose[0] * 23, -1, 1) * moving;
@@ -2577,7 +2589,7 @@ function updateActor(dt, a, p, t) {
   const scan = sin(t * 1.53 + u.breath) * 0.083 + sin(t * 0.62 + u.breath) * 0.136;
   b[0].position.set(
     -0.032 * weight + 0.038 * stagger + 0.019 * shift,
-    hip + (0.118 - hip) * fall - 0.193 * collapse + 0.026 * jolt,
+    hip + (0.118 + 0.05 * face - hip) * fall - 0.193 * collapse + 0.026 * jolt,
     0.091 * duck * (1 - fall) + 0.09 * collapse,
   );
   b[1].position.y = 0.047 + 0.0038 * breathing;
@@ -2598,7 +2610,7 @@ function updateActor(dt, a, p, t) {
       0.104 * run +
       0.14 * slider +
       0.12 * u.hit +
-      (1.38 - 0.1 * u.identity) * fall -
+      (down * 1.38 - 0.1 * u.identity - 0.14 * face) * fall -
       0.09 * collapse -
       0.08 * jolt,
     -wind +
@@ -2608,8 +2620,9 @@ function updateActor(dt, a, p, t) {
       0.037 * u.sight +
       0.049 * moveCycle * run +
       0.008 * breathing +
-      0.09 * stagger,
-    u.lean + (pose[5] - 0.6 * pose[3]) * follow * 0.8 - 0.025 * shift + 0.21 * stagger,
+      0.09 * stagger +
+      0.26 * sting,
+    u.lean + (pose[5] - 0.6 * pose[3]) * follow * 0.8 - 0.025 * shift + 0.21 * stagger - 0.1 * sting,
   );
   b[2].rotation.set(
     0.124 -
@@ -2618,12 +2631,12 @@ function updateActor(dt, a, p, t) {
       0.018 * headBob +
       0.14 * duck +
       u.tilt * 0.76 +
-      0.42 * fall -
+      (0.42 - 0.2 * face) * fall -
       0.2 * collapse +
       0.121 * jolt -
       0.16 * reload -
       0.046 * u.sight,
-    -0.026 + (scan - 0.113) * idle - 0.64 * stagger + 0.51 * wind + turnLean,
+    -0.026 + (scan - 0.113) * idle - (0.64 + 0.55 * face) * stagger - 0.3 * sting + 0.51 * wind + turnLean,
     0.11 * u.hit - 0.076 * u.sight + 0.016 * shift - 0.46 * u.lean - 0.09 * stagger,
   );
   b[3].rotation.set(
@@ -2636,7 +2649,7 @@ function updateActor(dt, a, p, t) {
       0.054 * u.fire -
       0.49 * run +
       0.27 * reload -
-      1.2 * fall +
+      down * 1.2 * fall +
       0.1 * settle,
     0.22 * reload + 0.36 * run + 0.135 * run * sin(u.walk) + wind * 0.68 + 0.074 * casual - cant * 0.12 + 0.62 * settle,
     -0.52 * reload - 0.69 * stagger - 0.117 * run * sin(u.walk) - 0.129 * casual - 0.31 * run,
@@ -2683,6 +2696,7 @@ function updateActor(dt, a, p, t) {
   b[1].rotation.y -= 0.36 * arm;
   b[1].rotation.x -= 0.14 * arm;
   b[3].position.y -= 0.11 * arm;
+  b[3].userData.face = face;
   placeArm(b, true, reach, pull, run, fall, p.weapon === 'ROOK', arm);
   placeArm(b, false, reach, pull, run, fall);
   // The recording supplies ankle targets. Resolve them against COW's
@@ -2719,14 +2733,14 @@ function updateActor(dt, a, p, t) {
     const open = Math.atan2(sideStep, vertical);
     const footTurn = -sgn * (0.106 + 0.176 * duck) - wind;
     b[j].rotation.set(
-      thigh + 0.52 * collapse + (1.5 + (leading ? 0.52 : 0.02) - thigh) * fall,
+      thigh + 0.52 * collapse + ((down * 1.5 + (leading ? 0.52 - 0.34 * face : 0.02)) - thigh) * fall,
       wind * -0.35,
       open * (1 - fall) + sgn * (leading ? 0.34 : 0.13) * fall,
       'ZXY',
     );
-    b[j + 1].rotation.x = -1.05 * collapse - 2 * bend * (1 - fall) - (leading ? 1.02 : 0.05) * fall;
+    b[j + 1].rotation.x = -1.05 * collapse - 2 * bend * (1 - fall) - (leading ? 1.02 - 0.45 * face : 0.05) * fall;
     b[j + 2].rotation.set(
-      (2 * bend - thigh + toe) * (1 - fall) - (leading ? 0.1 : 0.42) * fall,
+      (2 * bend - thigh + toe) * (1 - fall) - (leading ? 0.1 : 0.42) * fall - 0.75 * face * fall,
       footTurn - (leading ? 0.2 : 0.62) * sgn * fall,
       -open * (1 - fall),
       'XYZ',

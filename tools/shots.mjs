@@ -48,9 +48,9 @@ for (const name of names) {
     continue;
   }
   const strip = { frag: [0.03, 0.12, 0.3, 0.7, 1.5, 2.6], fire: [0.3, 1.2] }[name];
-  const reel = /^(walk|sprint|crouch|slide|strafe|back|jump|reload|death)$/.test(name);
+  const reel = /^(walk|sprint|crouch|slide|strafe|back|jump|reload|death|deathrun|hurt)$/.test(name);
   if (reel) {
-    const list = await tab.evaluate((n, t) => window.reel(n, t), name, name === 'reload' ? [0.4, 0.8, 1.2, 1.6, 2, 2.4] : name === 'death' ? [0.2, 0.35, 0.5, 0.65, 0.8, 1.2] : [1, 1.1, 1.2, 1.3, 1.4, 1.5]);
+    const list = await tab.evaluate((n, t) => window.reel(n, t), name, name === 'reload' ? [0.4, 0.8, 1.2, 1.6, 2, 2.4] : /death|hurt/.test(name) ? [0.2, 0.35, 0.5, 0.65, 0.8, 1.2] : [1, 1.1, 1.2, 1.3, 1.4, 1.5]);
     list.forEach((d, i) => fs.writeFileSync(path.join(out, name + i + '.jpg'), Buffer.from(d.split(',')[1], 'base64')));
     continue;
   }

@@ -1,8 +1,16 @@
 # COW Mobile
 
-[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.10.1
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.11.0
 
 An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The game shell installs first. Each map is saved for offline practice the first time you play it.
+
+## 0.11.0 world and feel
+
+- Cars, vans, buses, trucks, corrugated containers, pallets, crates, drums, a forklift and street furniture, all from one baked kit (`src/props.mjs`).
+- Parked vehicles are real cover: a low body and a cabin you can see and shoot around (`src/parked.mjs`). Layouts are mirrored for both sides and tested for routes, doors and objectives.
+- White Meridian's mountains have rock, strata and snow resolved per pixel.
+- Soldiers fall forward or back, and flinch in the direction of the hit.
+- Kill honors, a heartbeat when badly hurt.
 
 ## 0.10.0 operators
 

@@ -13,6 +13,8 @@ import { MAPS, WEAPONS, VERSION, NET, move, angle, clamp, lineOfSight, matchMap 
 import { kickRecoil, restRecoil, settleRecoil } from './recoil.mjs';
 import { LETHAL, TACTICAL, readGear } from './gear.mjs';
 import { createButtons } from './buttons.mjs';
+import { createHonors } from './honors.mjs';
+import { loadKit } from './props.mjs';
 import { loadOperators } from './operator.mjs';
 import { createLoadout } from './loadout.mjs';
 import { createLounge } from './lounge.mjs';
@@ -53,6 +55,7 @@ let prefs = {
 };
 // Start early: the menu is up long before the first match.
 loadOperators();
+loadKit();
 const gearCode = createLoadout(get, set),
   buttons = createButtons(get, set);
 const audio = createSound(),
@@ -571,6 +574,7 @@ function start() {
   paused = false;
   lounge.status('match');
   rangeShots = rangeHits = 0;
+  honors.reset();
   show('rangeStats', rule === 'range');
   $('hud').classList.toggle('atRange', rule === 'range');
   $('hud').classList.toggle('soft', prefs.reduced);
@@ -615,6 +619,8 @@ function start() {
     if (session !== stamp) return;
     try {
       world ??= new World($('world'), prefs.quality);
+      await Promise.race([loadKit(), new Promise((done) => setTimeout(done, 9000))]);
+      if (session !== stamp) return;
       world.build(mapName);
       world.setRule(rule);
       equip(world, weapon);
@@ -988,6 +994,16 @@ function receive(s) {
     } else if (e.type === 'kill') {
       feed.push({ text: e.by + '  ' + '[' + (WEAPONS[e.weapon] ? e.weapon[0] + e.weapon.slice(1).toLowerCase() : TOOLS[e.weapon] || 'down') + ']' + (e.headshot ? ' ◎' : '') + '  ' + e.name, until: now + 3700 });
       if (feed.length > 4) feed.shift();
+      const fallen = players.find((p) => p.id === e.target),
+        medals = honors.note(e, id, now, fallen ? Math.hypot(fallen.x - me.x, fallen.z - me.z) : 0);
+      if (medals.length && !watch) {
+        setText('medal', medals.join('   '));
+        $('medal').classList.remove('pop');
+        void $('medal').offsetWidth;
+        $('medal').classList.add('pop');
+        medalUntil = now + 2100;
+        audio.medal(medals.length);
+      }
       if (e.id === id) {
         hitTime = now + 1450;
         audio.hit(true);
@@ -1087,7 +1103,10 @@ function pop(target, damage, head) {
   pellets = { target, at: performance.now(), sum: damage, el: b };
   setTimeout(() => b.remove(), 800);
 }
-let mapAt = 0;
+const honors = createHonors();
+let mapAt = 0,
+  medalUntil = 0,
+  pulseAt = 0;
 function miniMap(now) {
   if (now - mapAt < 180 || !me) return;
   mapAt = now;
@@ -1941,12 +1960,19 @@ function frame(now) {
   $('hitmark').style.opacity = now < hitUntil ? '1' : '0';
   show('confirm', now < hitTime);
   $('bearing').style.opacity = now < injuryUntil ? '1' : '0';
+  $('medal').style.opacity = now < medalUntil ? '1' : '0';
+  // Badly hurt: the edges close in with each heartbeat.
+  const weak = me.hp > 0 && me.hp < 35 && !watch;
+  if (weak && now > pulseAt) {
+    pulseAt = now + 640 + me.hp * 9;
+    audio.heartbeat(1 - me.hp / 45);
+  }
   $('injury').style.opacity = prefs.reduced
     ? '0'
     : now < injuryUntil
       ? String(((injuryUntil - now) / 490) * 0.75)
-      : me.hp < 35
-        ? '.20'
+      : weak
+        ? String(0.2 + 0.24 * Math.max(0, 1 - (now - pulseAt + 640 + me.hp * 9) / 420))
         : '0';
   renderFeed();
   miniMap(now);

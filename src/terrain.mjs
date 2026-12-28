@@ -1,3 +1,4 @@
+import { furnish, kitReady } from './props.mjs';
 import { foliage } from './foliage.mjs';
 import { burstLight, wear, relief, skies, skyLookup } from './surface.mjs';
 import { landmarks, serviceTracks } from './landmarks.mjs';
@@ -511,6 +512,11 @@ export function terrain(scene, name) {
         crate = kind === 'crate',
         low = kind === 'barrier';
       if (low && Math.min(w, d) <= 1.4) continue;
+      if (typeof map.blocks[i][6] === 'string') {
+        if (!kitReady()) box(x, 0, z, w, h, d, 0x4a545a);
+        continue;
+      }
+      if (kitReady() && (container || crate)) continue;
       let col = [0xc55126, 0x24545e, 0x244c61, 0xb17647, 0x9b4333][i % 5];
       if (house) {
         box(x, 0, z, w, h, d, 0xf0f3f5, concrete, 5);
@@ -816,6 +822,7 @@ export function terrain(scene, name) {
   }
   foliage(scene, beds, hue, rnd(4471));
   dressStreet(scene, map, quay, photo, hue);
+  furnish(scene, name, map, hue, sky, rnd(771));
   horizon(scene, name);
   return floor;
 }

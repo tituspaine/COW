@@ -19,7 +19,8 @@ function batch(scene, snow) {
   function face(a, b, d, e, color, lo = 0, hi = 1) {
     const i = v.length / 3;
     v.push(...a, ...b, ...d);
-    c.push(...color, ...color, ...color);
+    if (Array.isArray(color[0])) for (const q of color) c.push(...q);
+    else c.push(...color, ...color, ...color);
     index.push(i, i + 1, i + 2);
     if (e) {
       v.push(...e);
@@ -52,26 +53,39 @@ function batch(scene, snow) {
     const m = new T.ShaderMaterial({
       side: T.DoubleSide,
       uniforms: { albedo: { value: texture || null }, wind },
-      vertexShader: `attribute vec3 color; varying vec3 t; varying vec2 u; uniform float wind;
+      vertexShader: `attribute vec3 color; varying vec3 t,rp; varying vec2 u; uniform float wind;
     void main(){
       vec3 point=position;
       ${forest ? `
       float gust=sin(wind*1.09-position.x*.109+position.z*.073);
       float sway=gust*.34+.09*sin(wind*2.31+position.z*.17);
       point.xz+=vec2(.92,-.36)*sway*uv.y*clamp(position.y*.06,0.,1.);` : ''}
-      vec4 p=modelViewMatrix*vec4(point,1.);
+      rp=point;vec4 p=modelViewMatrix*vec4(point,1.);
       float haze=smoothstep(10.,148.,length(p.xyz));
-      t=mix(color,vec3(${snow ? '.75,.81,.87' : '.62,.69,.74'}),haze*.67);
+      ${rock ? 't=color;' : `t=mix(color,vec3(${snow ? '.75,.81,.87' : '.62,.69,.74'}),haze*.67);`}
       u=${rock ? 'vec2(length(position.xz)*.08+position.x*.265+position.z*.183+position.y*.07, position.y*.61-(position.x+position.z)*.14)/256.;' : 'uv;'}gl_Position=projectionMatrix*p;
     }`,
-      fragmentShader: `varying vec3 t;varying vec2 u;uniform sampler2D albedo;
+      fragmentShader: `varying vec3 t,rp;varying vec2 u;uniform sampler2D albedo;
+      ${rock ? 'float mass(vec2 q){return texture2D(albedo,q*.32).r*.44+texture2D(albedo,q*.83+.31).r*.29+texture2D(albedo,q*2.1+.13).r*.17+texture2D(albedo,q*5.3).r*.10;}' : ''}
       void main(){${
         rock
           ? `
-         float d=texture2D(albedo,u*2.).r*.39+texture2D(albedo,u*5.).r*.26+texture2D(albedo,u*11.).r*.21+texture2D(albedo,u*28.).r*.14;
-         float ledge=smoothstep(.74,.9,t.g+(d-.51)*.8);
-         vec3 col=mix(vec3(.37,.45,.54),vec3(.94,.97,1.),ledge);
-         gl_FragColor=vec4(mix(t,col,.39)+.21*(d-.5),1.);`
+         vec3 n=normalize(t),away=rp-cameraPosition;
+         // Rock is laid out along the face, so strata run level around the bowl.
+         vec2 q=vec2(abs(atan(rp.z,rp.x))*95.,rp.y+length(rp.xz)*.35)/256.;
+         float a=mass(q),e=.0055;
+         vec2 grad=vec2(mass(q+vec2(e,0.))-a,mass(q+vec2(0.,e))-a);
+         float strata=texture2D(albedo,vec2(q.x*.5+a*.03,q.y*4.2+a*.05)).r;
+         float cracks=1.-abs(2.*texture2D(albedo,q*vec2(1.7,.75)+a*.03).r-1.);
+         vec3 side=normalize(vec3(n.z,0.,-n.x)+.0001),rise=cross(side,n);if(rise.y<0.)rise=-rise;
+         vec3 b=normalize(n-(side*grad.x+rise*grad.y)*5.2);
+         vec3 key=vec3(-.5599,.6899,-.4599);
+         float sun=max(dot(b,key),0.),up=b.y*.65+n.y*.35;
+         float snow=smoothstep(.44,.62,up+(a-.5)*.62-(cracks-.5)*.10+(rp.y-14.)*.005);
+         vec3 rock=mix(vec3(.25,.27,.31),vec3(.46,.45,.45),strata*.55+a*.45)*(.62+.45*cracks);
+         vec3 lit=mix(rock*(vec3(.62,.72,.88)+sun*vec3(1.05,.92,.74)),vec3(.62,.72,.87)+sun*vec3(.48,.40,.27),snow);
+         float haze=smoothstep(14.,165.,length(away));
+         gl_FragColor=vec4(mix(lit,vec3(.70,.785,.88),haze*.55),1.);`
           : texture
             ? 'vec4 pine=texture2D(albedo,u);if(pine.a<.37)discard;gl_FragColor=vec4(t*pine.rgb,1.);'
             : 'gl_FragColor=vec4(t,1.);'
@@ -146,7 +160,7 @@ function alpine(scene, rand) {
   // A compressed 4.3 km elevation survey around a glacial valley.
   // Preserve the two valley gaps, hanging valleys and exposed cliff faces.
   const samples = atob(ridge);
-  let prev;
+  const rings = [];
   const N = 304;
   for (let k = 0; k < 26; k++) {
     const ring = [], t = k/25;
@@ -157,25 +171,28 @@ function alpine(scene, rand) {
       const edge = 44/max(abs(cos(a)),abs(sin(a)));
       ring.push(radial(a, edge + (115-edge)*t, y));
     }
-    if (prev)
-      for (let j = 0; j < N; j++) {
-        const n = (j + 1) % N;
-        for (const [a, b, d] of [
-          [prev[j], ring[j], ring[n]],
-          [prev[j], ring[n], prev[n]],
-        ]) {
-          const normal = new V(...b)
-            .sub(new V(...a))
-            .cross(new V(...d).sub(new V(...a)))
-            .normalize();
-          if (normal.y < 0) normal.negate();
-          const light = 0.782 + 0.143 * normal.y - 0.121 * normal.x - 0.082 * normal.z;
-          const snow = normal.y > 0.73 - 0.004 * a[1] + rand() * 0.05;
-          face(a, b, d, null, tint(snow ? 0xe3ebf2 : 0x859bb0, light));
-        }
-      }
-    prev = ring;
+    rings.push(ring);
   }
+  // Smooth slopes: the shader splits rock from snow per pixel, so the grid
+  // itself never shows.
+  const slope = (k, j) => {
+    const w = (n) => (n + N) % N,
+      a = new V(...rings[max(0, k - 1)][j]),
+      b = new V(...rings[min(25, k + 1)][j]),
+      l = new V(...rings[k][w(j - 1)]),
+      q = new V(...rings[k][w(j + 1)]);
+    const n = b.sub(a).cross(q.sub(l)).normalize();
+    if (n.y < 0) n.negate();
+    return n.toArray();
+  };
+  const slopes = rings.map((ring, k) => ring.map((_, j) => slope(k, j)));
+  for (let k = 1; k < rings.length; k++)
+    for (let j = 0; j < N; j++) {
+      const n = (j + 1) % N,
+        [p, o, sp, so] = [rings[k - 1], rings[k], slopes[k - 1], slopes[k]];
+      face(p[j], o[j], o[n], null, [sp[j], so[j], so[n]]);
+      face(p[j], o[n], p[n], null, [sp[j], so[n], sp[n]]);
+    }
   for (let i = 0; i < 320; i++) {
     const a = (i * tau) / 320,
       dist = 44 / max(abs(cos(a)), abs(sin(a))) + rand() * 22;

@@ -2463,3 +2463,9 @@ body.editButtons #hud .picked{outline:2px solid var(--lime);outline-offset:4px}
 .gearPick button small{font-family:inherit}
 body.editButtons #menu{visibility:hidden}
 #hud.atRange .score{visibility:hidden}
+
+#medal{position:absolute;left:50%;top:calc(58% + 27px);transform:translateX(-50%);opacity:0;transition:opacity .25s;font:800 15px Barlow,sans-serif;letter-spacing:.09em;color:var(--lime);text-shadow:0 1px 5px #000;white-space:nowrap}
+#medal.pop{animation:medal .34s cubic-bezier(.2,1.6,.4,1)}
+@keyframes medal{from{scale:1.7;opacity:0}}
+#hud.watching #medal,#hud.debrief #medal{visibility:hidden}
+@media (max-height:480px){#medal{top:calc(67% + 22px);font-size:13px}}

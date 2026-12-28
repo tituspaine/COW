@@ -652,6 +652,17 @@ export function createSound() {
     impact(kill ? 0.128 : 0.075, kill ? 222 : 330, kill ? 0.154 : 0.055);
     if (kill) play('latch', 0.122, 0.77, 0.13, 4200, 0.079, false, 0.08, true);
   }
+  function heartbeat(amount) {
+    if (!playing || !enabled || !ctx) return;
+    impact(0.16 * amount, 62, 0.11);
+    impact(0.1 * amount, 52, 0.13, 0.165);
+  }
+  function medal(count = 1) {
+    if (!playing || !enabled || !ctx) return;
+    resonance(659, 659, 0.035, 0, 0.5, 0.09, 0.01);
+    resonance(988, 988, 0.03, 0, 0.7, 0.19, 0.01);
+    if (count > 1) resonance(1319, 1319, 0.024, 0, 0.8, 0.29, 0.01);
+  }
   // A compact bank of inharmonic environmental resonances. All sources use
   // the same limiter and lifecycle as the game sounds, never the voice bus.
   function resonance(hz, end, amount, pan, length, delay = 0, attack = 0.004, shape = 'sine') {
@@ -1108,5 +1119,5 @@ export function createSound() {
     }
     voices.clear();
   }
-  return { init, menu, music, test, wake, update, shot, action, hit, stop, battle, contact, structure };
+  return { init, menu, music, test, wake, update, shot, action, hit, medal, heartbeat, stop, battle, contact, structure };
 }
