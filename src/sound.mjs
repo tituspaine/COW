@@ -1,3 +1,4 @@
+import { cadence } from './motion.mjs';
 // SFX use a separate bus from WebRTC. Decoded samples are trimmed and cached once.
 import { nearBuilding } from './interiors.mjs';
 import { stats } from './armory.mjs';
@@ -29,6 +30,7 @@ export function createSound() {
     playing = false,
     level = 'harbor',
     lastWake = -1000;
+  let heel = null;
   let steps = 0,
     side = 1,
     reload = -1,
@@ -68,6 +70,39 @@ export function createSound() {
     tern: [6.947, 7.59],
     distant: [10.197, 10.75],
   };
+  // Short CC0 field recordings, grouped in a single file to warm the cache once.
+  const strides = Object.fromEntries(
+    [
+      'pave0',
+      'pave1',
+      'pave2',
+      'pave3',
+      'snow0',
+      'snow1',
+      'snow2',
+      'snow3',
+      'wood0',
+      'wood1',
+      'wood2',
+      'wood3',
+      'wood4',
+      'wood5',
+      'gravel',
+      'mud',
+      'grit0',
+      'grit1',
+      'fabric0',
+      'fabric1',
+      'strap',
+      'buckle',
+      'clang',
+      'chink',
+      'smash',
+      'shard',
+      'splinter',
+      'plank',
+    ].map((name, i) => [name, [i * 0.4, i * 0.4 + 0.385]]),
+  );
   // Crossfade the tail into the first half second once at decode time.
   // Web Audio loops at sample precision without a timer or another source.
   function loopBuffer(buffer) {
@@ -175,6 +210,45 @@ export function createSound() {
     p.pan.value = clamp(x, -1, 1);
     return p;
   }
+  // Four first returns around the listener, sampled at small intervals using
+  // the same ground, fixtures and destructible panels as the simulation.
+  const returns = [];
+  let probeAt = 0;
+  function reflect(view) {
+    if (elapsed < probeAt) return;
+    probeAt = elapsed + 0.105;
+    const y = (view.y || 0) + (view.crouch ? 1.24 : 1.59),
+      cy = Math.cos(view.yaw || 0),
+      sy = Math.sin(view.yaw || 0),
+      now = ctx.currentTime;
+    for (const tap of returns) {
+      const { dx, dz, delay, gain, low, pan } = tap,
+        cap = 24;
+      const contact = {};
+      const d = sightDistance(view.x, y, view.z, dx, 0, dz, layout, cap, contact);
+      if (d >= cap || d < 0.1) {
+        gain.gain.setTargetAtTime(0, now, 0.024);
+        continue;
+      }
+      const surface = contact.piece?.kind;
+      const soft = surface === 'door' || surface === 'sofa' || surface === 'bed' || surface === 'bookcase';
+      const bright = surface === 'glass',
+        reflected = soft ? 0.55 : bright ? 0.91 : 1;
+      const weight = ((inside ? 0.32 : level === 'meridian' ? 0.19 : 0.26) * reflected) / (1 + 0.24 * d);
+      // Buffer changes jump only behind a short fade. This avoids bending
+      // the pitch of a report as a player crosses a doorway.
+      const arrival = Math.max(0.003, (2 * d) / 343),
+        change = Math.abs(arrival - tap.last) > 0.003;
+      if (change) {
+        gain.gain.setTargetAtTime(0, now, 0.002);
+        delay.delayTime.setValueAtTime(arrival, now + 0.012);
+        tap.last = arrival;
+      }
+      gain.gain.setTargetAtTime(weight, now + (change ? 0.014 : 0), 0.019);
+      low.frequency.setTargetAtTime((soft ? 1850 : bright ? 8900 : 5200) / (1 + d * 0.052), now, 0.029);
+      pan.pan?.setTargetAtTime((dx * cy - dz * sy) * 0.82, now, 0.025);
+    }
+  }
   function setup() {
     const Audio = window.AudioContext || window.webkitAudioContext;
     if (!Audio) return;
@@ -203,29 +277,37 @@ export function createSound() {
     dry.connect(limiter);
     limiter.connect(master);
     master.connect(ctx.destination);
-    // A pair of outdoor wall reflections, with a softer late tail. No feedback loop.
-    for (const [seconds, cutoff, pan, level] of [
-      [0.071, 3300, -0.52, 0.28],
-      [0.149, 1950, 0.67, 0.22],
-      [0.264, 1070, -0.15, 0.13],
+    // Reflections are shared sends rather than per-source convolutions.
+    // The dry voice and chat routes remain independent of this graph.
+    returns.length = 0;
+    for (const [dx, dz] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
     ]) {
-      const delay = ctx.createDelay(0.4);
-      delay.delayTime.value = seconds;
+      const delay = ctx.createDelay(0.15),
+        low = filter('lowpass', 4500),
+        pan = stereo(0),
+        volume = gain(0);
       echo.connect(delay);
-      delay.connect(filter('lowpass', cutoff)).connect(stereo(pan)).connect(gain(level)).connect(dry);
+      early.connect(delay);
+      delay.connect(low).connect(pan).connect(volume).connect(dry);
+      returns.push({ dx, dz, delay, low, pan, gain: volume, last: -1 });
     }
-    for (const [delay, pan, mix] of [
-      [0.014, -0.54, 0.31],
-      [0.034, 0.52, 0.26],
-      [0.063, -0.25, 0.16],
+    // Soft late energy beyond the four direct returns, no feedback.
+    for (const [source, seconds, cutoff, pan, volume] of [
+      [echo, 0.149, 1950, 0.56, 0.125],
+      [echo, 0.264, 1070, -0.45, 0.088],
+      [early, 0.058, 2450, -0.12, 0.129],
     ]) {
-      const tap = ctx.createDelay(0.09);
-      tap.delayTime.value = delay;
-      early
+      const tap = ctx.createDelay(0.32);
+      tap.delayTime.value = seconds;
+      source
         .connect(tap)
-        .connect(filter('lowpass', 3700))
+        .connect(filter('lowpass', cutoff))
         .connect(stereo(pan))
-        .connect(gain(mix))
+        .connect(gain(volume))
         .connect(dry);
     }
     sounds.noise = noise();
@@ -257,6 +339,7 @@ export function createSound() {
         }
       }
       if (enabled) {
+        load('strides', strides);
         load('reports', reports);
         load('foley', slices);
         load('tide');
@@ -439,16 +522,31 @@ export function createSound() {
     const yaw = me.yaw || 0,
       pan = local ? 0.06 : (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / Math.max(1, distance);
     const eye = (me.y || 0) + (me.crouch ? 1.25 : 1.63);
+    const blocker = {};
     const occluded =
       distance > 1 &&
       (flat < 0.02 ||
-        sightDistance(me.x, eye, me.z, dx / flat, height / flat, dz / flat, layout, flat) < flat - 0.05);
-    const amp = local ? 0.59 : (0.41 * (occluded ? 0.45 : 1)) / (1 + distance * 0.075);
+        sightDistance(me.x, eye, me.z, dx / flat, height / flat, dz / flat, layout, flat, blocker) <
+          flat - 0.05);
+    const material = blocker.piece?.kind,
+      glass = material === 'glass',
+      timber = material === 'door';
+    const rear = !local && dx * Math.sin(yaw) + dz * Math.cos(yaw) > 0;
+    const transmit = !occluded ? 1 : glass ? 0.76 : timber ? 0.52 : 0.34;
+    const amp = local ? 0.59 : (0.41 * transmit) / (1 + distance * 0.075);
     const marksman = e.weapon === 'TERN',
       compact = e.weapon === 'ARK',
       rate = (marksman ? 0.82 : compact ? 1.18 : 1) * random(0.966, 1.034);
     const delay = distance / 343,
-      cutoff = occluded ? 930 : Math.max(2100, (marksman ? 10100 : 14600) / (1 + distance * 0.062));
+      cutoff =
+        (rear ? 0.715 : 1) *
+        (occluded
+          ? glass
+            ? 3850
+            : timber
+              ? 1550
+              : 840
+          : Math.max(2100, (marksman ? 10100 : 14600) / (1 + distance * 0.062)));
     const report = distance > 31 ? 'distant' : marksman ? 'tern' : compact ? 'ark' : 'vela';
     play(
       sounds[report] ? report : 'blast',
@@ -544,9 +642,9 @@ export function createSound() {
     }
     if (['container', 'metal', 'cabinet', 'shutter', 'fence', 'bridge', 'truck', 'car'].includes(material)) {
       resonance(random(1170, 1740), 660, gain * 0.49, pan, 0.183, delay);
-      play('rack', gain, 1.53, pan, 8350, delay, true);
+      play(sounds.chink ? 'chink' : 'rack', gain * 1.05, 1.17, pan, 8350, delay, true);
     } else if (material === 'crate' || material === 'wood') {
-      play('latch', gain * 1.28, 0.83, pan, 3260, delay, true);
+      play(sounds.plank ? 'plank' : 'latch', gain * 1.28, 0.99, pan, 3260, delay, true);
       play('noise', gain * 0.91, 1, pan, 2700, delay + 0.016, false, 0.115);
     } else if (material === 'water' || (material === 'ground' && level === 'meridian')) {
       play('noise', gain * 1.26, 0.88, pan, 4220, delay, false, 0.265);
@@ -609,8 +707,9 @@ export function createSound() {
       return;
     }
     if (e.kind === 'glass') {
-      play('noise', gain, 0.86, p, 11600, delay, true, 0.11);
-      for (let j = 0; j < 7; j++) {
+      play(sounds.smash ? 'smash' : 'noise', gain, random(0.9, 1.09), p, 11600, delay, true, 0.11);
+      if (sounds.shard) play('shard', gain * 0.69, random(0.85, 1.18), p * 0.82, 11000, delay + 0.124, true);
+      for (let j = 0; j < 4; j++) {
         let hz = random(1970, 7270);
         resonance(
           hz,
@@ -622,7 +721,7 @@ export function createSound() {
         );
       }
     } else {
-      play('rack', gain, 0.64, p, 2700, delay, true);
+      play(sounds.splinter ? 'splinter' : 'rack', gain, 0.82, p, 3700, delay, true);
       play('noise', gain, 0.8, p, 760, delay + 0.01, true, 0.23);
       play('seat', gain * 0.96, 0.67, p, 1400, delay + 0.198);
     }
@@ -678,9 +777,10 @@ export function createSound() {
       resonance(307, 299, 0.009, pan, 2.25, 0.68, 0.31);
     }
   }
-  function battle(view, players, crossing) {
+  function battle(view, players, crossing, actors) {
     if (!playing || !enabled || ctx?.state !== 'running' || !view) return;
     layout = matchMap(level, crossing);
+    reflect(view);
     if (crossing) crossingSound(crossing, view);
     if (elapsed < lastStep) return;
     lastStep = elapsed + 0.035;
@@ -702,8 +802,12 @@ export function createSound() {
         airborne = p.grounded === undefined ? p.y > 0.034 : !p.grounded,
         landing = foot.air && !airborne;
       foot.air = airborne;
-      if (!landing && (airborne || p.slide > 0 || speed < 0.42 || foot.next > elapsed)) continue;
-      foot.next = elapsed + 1 / clamp(speed / 1.46, 1.35, 3.6);
+      const actor = actors?.get(p.id);
+      const contact = actor?.visible ? Math.floor(actor.userData.walk / Math.PI) : null;
+      const due = contact === null || foot.contact == null ? foot.next <= elapsed : foot.contact !== contact;
+      foot.contact = contact;
+      if (!landing && (airborne || p.slide > 0 || speed < 0.42 || !due)) continue;
+      foot.next = elapsed + 1 / cadence(speed);
       const pan = (dx * cy - dz * sy) / d,
         eye = (view.y || 0) + (view.crouch ? 1.25 : 1.63);
       const hidden =
@@ -714,6 +818,19 @@ export function createSound() {
         (1 + d * 0.13);
       if (v < 0.042) continue;
       const mat = surface(p);
+      if (sounds.pave0) {
+        const slot = (foot.nextSlot = (foot.nextSlot ?? Math.floor(random(0, 4))) + 1);
+        play(
+          boot(mat, slot),
+          0.22 * v,
+          landing ? 0.78 : random(0.87, 1.045),
+          pan,
+          hidden ? 580 : Math.max(2100, 9200 / (1 + d * 0.18)),
+          d / 343,
+          inside,
+        );
+        continue;
+      }
       play(
         mat === 'steel' ? 'clip' : 'latch',
         0.14 * v,
@@ -744,16 +861,60 @@ export function createSound() {
   function surface(p) {
     if (level === 'meridian') return 'snow';
     const room = roomAt(p);
-    if (!room) return level === 'crossing' ? 'wet' : 'pavement';
+    if (!room) {
+      if (level !== 'crossing' || (p.y || 0) > 1) return 'pavement';
+      return p.x < -52 ? 'gravel' : 'wet';
+    }
     if (Math.abs(p.x - room.stairX) < 1 && Math.abs(p.z - room.z) < 2.5) return 'steel';
     if ((p.y || 0) < -0.05) return 'pavement';
     return 'wood';
+  }
+  // Match the speed curve used by the first-person rig. Each foot cycles
+  // its own recording, with a small pitch change per event.
+
+  let strideIndex = 0;
+  function boot(material, i) {
+    if (material === 'wood' || material === 'steel') return 'wood' + (i % 6);
+    if (material === 'snow') return 'snow' + (i % 4);
+    return 'pave' + (i % 4);
   }
   function step(scale, me) {
     const material = surface(me),
       pan = side * 0.18;
     side = -side;
+    if (sounds.pave0) {
+      const n = strideIndex++,
+        landing = scale >= 1.4;
+      const speed = landing ? 0.81 : random(0.916, 1.066);
+      play(
+        boot(material, n),
+        scale * (material === 'wood' ? 0.18 : 0.214),
+        speed,
+        pan,
+        9860,
+        0,
+        inside,
+        0.15,
+        true,
+      );
+      impact(scale * 0.047, landing ? 98 : 128, 0.102);
+      if (material === 'wet') play('mud', 0.075 * scale, random(0.85, 1.14), pan, 7900, 0.018);
+      if (material === 'gravel')
+        play(n % 3 === 1 ? 'gravel' : 'grit' + (n % 2), 0.142 * scale, speed, pan, 7400, 0.022);
+      if (material === 'steel') play('clang', 0.057 * scale, speed * 0.74, pan, 4620, 0.012, true);
+      if (landing || scale > 1 || n % 2 === 1)
+        play(
+          landing ? 'buckle' : n % 5 === 1 ? 'strap' : 'fabric' + ((n >> 1) % 2),
+          0.045 * scale,
+          speed,
+          -pan * 0.68,
+          5700,
+          0.033,
+        );
+      return;
+    }
     const [thud, rustle, ring, tail] = {
+      gravel: [105, 990, 3620, 0.2],
       wood: [104, 525, 1610, 0.11],
       wet: [120, 858, 3750, 0.19],
       pavement: [145, 875, 2750, 0.135],
@@ -768,7 +929,7 @@ export function createSound() {
     else if (material === 'wood') resonance(231, 196, 0.023 * scale, pan, 0.165, 0.008);
     else if (material === 'wet') play('noise', 0.037 * scale, 1.2, pan, 5900, 0.063, false, 0.227);
   }
-  function update(dt, me, inp, mapName, running) {
+  function update(dt, me, inp, mapName, running, phase) {
     if (!ctx || !enabled || !running || !me) {
       if (playing) stop();
       return;
@@ -783,7 +944,7 @@ export function createSound() {
       master.gain.cancelScheduledValues(ctx.currentTime);
       master.gain.setTargetAtTime(0.67, ctx.currentTime, 0.022);
       ambient();
-      windAt = elapsed = 0;
+      probeAt = windAt = elapsed = 0;
       health = me.hp;
     }
     const indoors = !!roomAt(me);
@@ -822,12 +983,18 @@ export function createSound() {
     sliding = slide;
     const speed = Math.hypot(me.vx ?? inp.x, me.vz ?? inp.z);
     if (!slide && !airborne && speed > 0.23) {
-      steps += dt * clamp(speed / 1.46, 1.4, 3.52);
-      if (steps >= 1) {
+      steps += dt * cadence(speed);
+      const foot = Number.isFinite(phase) ? Math.floor(phase / Math.PI) : null;
+      const contact = foot === null ? steps >= 1 : heel !== null && heel !== foot;
+      heel = foot;
+      if (contact) {
         steps %= 1;
         step(me.crouch ? 0.33 : inp.sprint ? 1.13 : 0.81, me);
       }
-    } else steps = 0.61;
+    } else {
+      steps = 0.61;
+      heel = null;
+    }
     if (me.reloading > 0) {
       const progress = 1 - me.reloading / (stats(WEAPONS[me.weapon], me.build).reload || 2);
       if (reload > progress + 0.15) reload = -1;
@@ -844,6 +1011,8 @@ export function createSound() {
     playing = false;
     layers();
     gait.clear();
+    heel = null;
+    probeAt = 0;
     lastStep = gust = 0;
     thunder = 3.6;
     horn = 1.4;

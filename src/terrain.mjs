@@ -33,6 +33,7 @@ export function preload(map) {
           'market',
           'fittings',
           'rooms',
+          'facades',
           'metal_trash_can',
           'trashbag',
           'concrete_debris',
