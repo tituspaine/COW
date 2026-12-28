@@ -1,6 +1,7 @@
 node_modules/
 dist/
 public/app.js
+public/offline.js
 .env
 .env.*
 .dev.vars

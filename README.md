@@ -1,6 +1,6 @@
 # COW Mobile
 
-Call of War Mobile — original browser-first 3D combat game. **Web alpha 0.1.1**, not a native Unreal build or a finished AAA production. No Call of Duty assets, maps, character likenesses, audio, or code are used.
+Call of War Mobile — original browser-first 3D combat game. **Web alpha 0.1.2**, not a native Unreal build or a finished AAA production. No Call of Duty assets, maps, character likenesses, audio, or code are used.
 
 Live: https://cow-mobile.tituspainework.workers.dev/
 
@@ -10,7 +10,7 @@ Open on a WebGL 2-capable browser (Safari on iPhone), accept the mature-content 
 ## Implemented
 - Harbor Nine and White Meridian, original procedural 3D worlds; weather, textures, shadows, first-person equipment and animated characters
 - Mobile joysticks, drag-aim, simultaneous aim/fire, crouch, jump, sprint, ADS, reload, desktop input and adjustable graphics
-- Engagement and Sector Control, offline bots and online matches, scoring, HUD, health, respawn, match results
+- Engagement and Sector Control, offline bots in a dedicated Web Worker and online matches, scoring, HUD with teammate minimap, health, respawn, match results
 - A single authoritative 20Hz Durable Object simulation per room/map/rules, client interpolation and local movement prediction; no client scores, ammunition or damage authority
 - Same-room/appropriate team WebRTC signaling, Cloudflare TURN-backed ICE credentials, mic mute, no application-side voice recording
 - Adult acknowledgement, reduced effects, persistence of local preferences, PWA cache
@@ -24,7 +24,7 @@ npm run build
 npm test
 npm run dev
 ```
-The build bundles Three.js and client code to `public/app.js` and server code to `dist/worker.mjs`. These are reproducible generated files and not tracked in source.
+The build bundles Three.js and client code to `public/app.js` offline simulation to `public/offline.js`, and server code to `dist/worker.mjs`. These are reproducible generated files and not tracked in source.
 
 ```sh
 NODE_USE_ENV_PROXY=1 node scripts/network-smoke.mjs https://cow-mobile.tituspainework.workers.dev

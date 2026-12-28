@@ -1,4 +1,4 @@
-export const VERSION='0.1.1';
+export const VERSION='0.1.2';
 export const TICK=1/20, LIMIT=41, RADIUS=.39, ROUND=240;
 export const WEAPONS={
   VELA:{name:'VELA / R4',damage:24,delay:.125,mag:30,reload:2.15,range:78,spread:.022},

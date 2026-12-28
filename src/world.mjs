@@ -29,12 +29,13 @@ export class World{
   this.renderer=new T.WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance',alpha:false});
   this.renderer.setPixelRatio(Math.min(devicePixelRatio,1.4));this.renderer.setSize(innerWidth,innerHeight);this.renderer.outputColorSpace=T.SRGBColorSpace;this.renderer.toneMapping=T.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.16;this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=T.PCFShadowMap;this.renderer.shadowMap.autoUpdate=false;this.renderer.shadowMap.needsUpdate=true;
   this.camera=new T.PerspectiveCamera(74,innerWidth/innerHeight,.07,170);this.camera.rotation.order='YXZ';this.weaponScene=new T.Scene();this.weaponCamera=new T.PerspectiveCamera(62,innerWidth/innerHeight,.02,10);this.weaponScene.add(new T.HemisphereLight(0xcfe7f2,0x58554d,2.4));let wl=new T.DirectionalLight(0xf4ebd8,2);wl.position.set(-1,4,2);this.weaponScene.add(wl);
-  this.actors=new Map();this.effects=[];this.quality=quality;this.scale=0;this.lastFPS=60;this.kick=0;this.flash=0;this.bob=0;this.aimBlend=0;this.menuAngle=0;this.setQuality(quality);this.build('harbor');this.buildWeapon('VELA');
+  this.actors=new Map();this.effects=[];this.quality=quality;this.fastMaterials=false;this.fastMatCache=new Map();this.scale=0;this.lastFPS=60;this.kick=0;this.flash=0;this.bob=0;this.aimBlend=0;this.menuAngle=0;this.setQuality(quality);this.build('harbor');this.buildWeapon('VELA');
   addEventListener('resize',()=>this.resize());
  }
  resize(){this.renderer.setSize(innerWidth,innerHeight);this.camera.aspect=this.weaponCamera.aspect=innerWidth/innerHeight;this.camera.updateProjectionMatrix();this.weaponCamera.updateProjectionMatrix()}
- setQuality(q){this.quality=q;this.scale=q==='low'?.72:q==='high'?Math.min(devicePixelRatio,1.5):Math.min(devicePixelRatio,1.05);this.renderer.setPixelRatio(this.scale);this.renderer.setSize(innerWidth,innerHeight);this.renderer.shadowMap.enabled=q!=='low';this.renderer.shadowMap.needsUpdate=true}
- adapt(fps){if(this.quality!=='auto')return;if(fps<34){if(this.renderer.shadowMap.enabled){this.renderer.shadowMap.enabled=false;this.renderer.shadowMap.needsUpdate=true}this.scale=Math.max(.48,this.scale*.78)}else if(fps<47&&this.scale>.60)this.scale=Math.max(.60,this.scale*.91);else if(fps>59&&this.scale<Math.min(devicePixelRatio,1.2))this.scale=Math.min(devicePixelRatio,1.2,this.scale+.025);else return;this.renderer.setPixelRatio(this.scale);this.renderer.setSize(innerWidth,innerHeight)}
+ setQuality(q){this.quality=q;this.scale=q==='low'?.72:q==='high'?Math.min(devicePixelRatio,1.5):Math.min(devicePixelRatio,1.05);this.renderer.setPixelRatio(this.scale);this.renderer.setSize(innerWidth,innerHeight);this.renderer.shadowMap.enabled=q!=='low';this.renderer.shadowMap.needsUpdate=true;this.fastMaterials=q==='low';this.updateMaterials()}
+ adapt(fps){if(this.quality!=='auto')return;if(fps<34){if(!this.fastMaterials){this.fastMaterials=true;this.updateMaterials()}if(this.renderer.shadowMap.enabled){this.renderer.shadowMap.enabled=false;this.renderer.shadowMap.needsUpdate=true}this.scale=Math.max(.48,this.scale*.78)}else if(fps<47&&this.scale>.60)this.scale=Math.max(.60,this.scale*.91);else if(fps>59&&this.scale<Math.min(devicePixelRatio,1.2))this.scale=Math.min(devicePixelRatio,1.2,this.scale+.025);else return;this.renderer.setPixelRatio(this.scale);this.renderer.setSize(innerWidth,innerHeight)}
+ updateMaterials(){const apply=root=>root?.traverse(o=>{if(!o.isMesh)return;const original=o.userData.standardMaterial||o.material;if(!original?.isMeshStandardMaterial)return;o.userData.standardMaterial=original;if(!this.fastMaterials){o.material=original;return}let fast=this.fastMatCache.get(original.uuid);if(!fast){fast=new T.MeshLambertMaterial({color:original.color,map:original.map,emissive:original.emissive,emissiveIntensity:original.emissiveIntensity,transparent:original.transparent,opacity:original.opacity,side:original.side,depthWrite:original.depthWrite});this.fastMatCache.set(original.uuid,fast)}o.material=fast});apply(this.scene);apply(this.weaponScene)}
  build(mapName){
   if(this.scene){this.scene.traverse(o=>{if(o.isMesh&&o.geometry!==unit)o.geometry?.dispose();if(o.material&&o.material!==this.actorMat) o.material.dispose?.()});this.actors.clear();this.effects=[]}
   this.zone=null;this.mapName=mapName;const map=MAPS[mapName],snow=map.theme==='snow',rn=random(snow?345:19);this.scene=new T.Scene();this.scene.background=new C(snow?0x9eafbc:0x6e8488);this.scene.fog=new T.FogExp2(snow?0xa2b1bf:0x73888a,snow?.018:.015);
@@ -78,12 +79,12 @@ export class World{
   if(snow){for(let i=0;i<22;i++){let x=(rn()-.5)*160,z=(rn()>.5?1:-1)*(53+rn()*28);let m=new T.Mesh(new T.ConeGeometry(9+rn()*15,12+rn()*24,5),conDark);m.position.set(x,4,z);g.add(m)}}
   batch(g,this.scene);
   this.weatherGeo=new T.BufferGeometry();this.weatherCount=220;let arr=new Float32Array(this.weatherCount*6);for(let i=0;i<this.weatherCount;i++){let x=(rn()-.5)*80,z=(rn()-.5)*80,y=rn()*12;arr.set([x,y,z,x+.04,y+(snow?.10:.42),z+.04],i*6)}this.weatherGeo.setAttribute('position',new T.BufferAttribute(arr,3));this.weather=new T.LineSegments(this.weatherGeo,new T.LineBasicMaterial({color:snow?0xe1eff5:0xa9c2c6,transparent:true,opacity:snow?.48:.19,depthWrite:false}));this.weather.frustumCulled=false;this.scene.add(this.weather);
-  this.renderer.shadowMap.needsUpdate=true;this.camera.position.set(-28,3.1,28);this.camera.rotation.set(-.04,-.58,0);this.camera.fov=74;this.camera.updateProjectionMatrix();
+  this.renderer.shadowMap.needsUpdate=true;this.camera.position.set(-28,3.1,28);this.camera.rotation.set(-.04,-.58,0);this.camera.fov=74;this.camera.updateProjectionMatrix();this.updateMaterials();
  }
  setRule(rule){if(this.zone){this.scene.remove(this.zone);this.zone.geometry.dispose();this.zone.material.dispose();this.zone=null}if(rule==='control'){let mat=new T.MeshBasicMaterial({color:0xd5e89b,transparent:true,opacity:.65,side:T.DoubleSide,depthWrite:false});this.zone=new T.Mesh(new T.RingGeometry(5.3,5.5,64),mat);this.zone.rotation.x=-Math.PI/2;this.zone.position.y=.045;this.scene.add(this.zone)}}
  zoneState(zone){if(this.zone&&zone)this.zone.material.color.setHex(zone.contested?0xe7c952:zone.owner===0?0x76bae7:zone.owner===1?0xeaa07e:0xd5e89b)}
  buildWeapon(id){
-  if(this.weaponRig)this.weaponScene.remove(this.weaponRig);
+  if(this.weaponRig){this.weaponScene.remove(this.weaponRig);this.weaponRig.traverse(o=>{if(o.isMesh&&o.geometry!==unit)o.geometry.dispose();if(o.material)o.material.dispose()})}
   const g=new T.Group();this.weaponRig=g;this.weaponScene.add(g);
   const gun=new T.Group();g.add(gun);let polymer=mat(0x282e2c,.85,.08),metal=mat(0x4b5554,.44,.65),rubber=mat(0x171c1b,.93),accent=mat(0x8f9b84,.72,.2),glove=mat(0x303e38,.88),cloth=mat(0x5a6251,.95);
   const length=id==='TERN'?1.12:id==='ARK'?.68:.94;
@@ -95,7 +96,7 @@ export class World{
   for(let i=0;i<4;i++)box(gun,metal,0,.076,-.1+i*.045,.115,.012,.018);
   let arm=box(g,cloth,.12,-.21,.03,.15,.17,.42);arm.rotation.x=-.31;let hand=ball(g,glove,.022,-.126,-.15,.082,[.7,1.15,1.2]);box(g,glove,.075,-.145,-.16,.075,.115,.12);
   let arm2=box(g,cloth,-.18,-.24,-.30,.15,.15,.52);arm2.rotation.y=-.25;arm2.rotation.x=-.28;ball(g,glove,-.04,-.095,-.52,.078,[.85,.75,1.4]);for(let i=0;i<4;i++)box(g,glove,-.075,-.052,-.48-i*.03,.045,.07,.027);
-  this.muzzle=new T.PointLight(0xffc775,0,2);this.muzzle.position.set(0,.015,-length-.1);g.add(this.muzzle);this.muzzleMesh=ball(g,new T.MeshBasicMaterial({color:0xffd999,transparent:true,opacity:.8}),0,.015,-length-.1,.11,[.5,.5,2]);this.muzzleMesh.visible=false;
+  this.muzzle=new T.PointLight(0xffc775,0,2);this.muzzle.position.set(0,.015,-length-.1);g.add(this.muzzle);this.muzzleMesh=ball(g,new T.MeshBasicMaterial({color:0xffd999,transparent:true,opacity:.8}),0,.015,-length-.1,.11,[.5,.5,2]);this.muzzleMesh.visible=false;this.updateMaterials();
  }
  makeActor(p){
   const g=new T.Group(),uniform=mat(p.team?0x65614f:0x495e5f,.95),dark=mat(0x252c2b,.9),vest=mat(p.team?0x866e55:0x596c6b,.89),skin=mat(0x9c7b62,.85),glass=mat(0x243d3e,.27,.15),patch=mat(p.team?0xb16250:0x74a5cb,.84),steel=mat(0x424b47,.65,.45);
@@ -106,7 +107,7 @@ export class World{
   for(let leg of [left,right]){box(leg,uniform,0,-.28,0,.19,.51,.19);box(leg,dark,0,-.50,-.025,.18,.15,.19);box(leg,dark,0,-.72,-.035,.19,.25,.20);box(leg,dark,0,-.85,-.085,.20,.14,.31)}
   for(let x of [-.31,.31]){let a=box(g,uniform,x,1.29,-.10,.16,.31,.18);a.rotation.x=-.55;let b=box(g,dark,x*.78,1.19,-.235,.14,.16,.32);b.rotation.y=x>0?.35:-.35}
   box(g,steel,.18,1.24,-.45,.12,.14,.46);box(g,dark,.18,1.24,-.76,.055,.06,.25);box(g,steel,.18,1.31,-.43,.08,.04,.1);
-  const body=new T.Group();for(let child of [...g.children])if(child!==left&&child!==right)body.add(child);batch(body,g);for(let joint of [left,right]){const parts=new T.Group();for(let child of [...joint.children])parts.add(child);batch(parts,joint)}g.userData={left,right,walk:0,x:p.x,z:p.z};g.position.set(p.x,0,p.z);g.rotation.y=p.yaw;this.scene.add(g);this.actors.set(p.id,g);return g;
+  const body=new T.Group();for(let child of [...g.children])if(child!==left&&child!==right)body.add(child);batch(body,g);for(let joint of [left,right]){const parts=new T.Group();for(let child of [...joint.children])parts.add(child);batch(parts,joint)}g.userData={left,right,walk:0,x:p.x,z:p.z};g.position.set(p.x,0,p.z);g.rotation.y=p.yaw;this.scene.add(g);this.actors.set(p.id,g);if(this.fastMaterials)this.updateMaterials();return g;
  }
  applyEvent(e,me,reduced){
   if(e.type!=='shot')return;if(e.id===me){this.kick=Math.min(.12,this.kick+.048);this.flash=reduced?0:.04}
