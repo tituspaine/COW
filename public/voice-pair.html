@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>Two-device audio test · COW Mobile</title>
+    <link rel="stylesheet" href="/style.css" />
+    <style>
+      #pair {
+        display: block;
+        overflow: auto;
+        padding: max(22px, env(safe-area-inset-top)) 6vw;
+        touch-action: pan-y;
+        background: #10171bef;
+      }
+      #pair article {
+        margin: auto;
+        width: min(100%, 620px);
+      }
+      #pair h1 {
+        font-size: clamp(26px, 4vw, 42px);
+        margin: 16px 0 10px;
+        letter-spacing: 0;
+      }
+      #pair p {
+        font: 15px/1.4 system-ui;
+        color: #d7e1df;
+        margin: 10px 0;
+      }
+      #code {
+        font: 26px/1.6 monospace;
+        letter-spacing: 3px;
+        color: #fbc772;
+        user-select: text;
+        -webkit-user-select: text;
+      }
+      #actions {
+        display: flex;
+        gap: 9px;
+        flex-wrap: wrap;
+      }
+      #actions button {
+        flex: 1;
+        padding: 10px 12px;
+        min-width: 120px;
+      }
+      #pair a {
+        color: #c7ddda;
+        font: 16px/2 system-ui;
+      }
+      #pair .readout {
+        border-left: 3px solid #edab4e;
+        padding-left: 14px;
+        margin: 20px 0;
+      }
+      #pair #rx {
+        font-weight: 700;
+        font-size: 17px;
+        color: #ffda96;
+      }
+      #pair #rx.ok {
+        color: #9ceac2;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="screen" id="pair">
+      <article>
+        <div class="brand">COW<span>MOBILE</span></div>
+        <h1>Two-device audio test</h1>
+        <p>
+          Share this test link with a friend. Tap Start on both devices and leave both screens open. Try one
+          on cellular and the other on Wi-Fi.
+        </p>
+        <div id="code"></div>
+        <div id="actions">
+          <button class="ghost" id="invite">Share test</button
+          ><button class="primary" id="start">Start test</button>
+        </div>
+        <div class="readout" aria-live="polite">
+          <p id="status">Ready</p>
+          <p id="paths">Waiting for a pair</p>
+          <p id="rx">No audio measured</p>
+        </div>
+        <p>
+          This sends a quiet synthetic tone through the game’s voice connection. It never requests your
+          microphone. Direct connections can reveal network addresses to the other participant. Both screens
+          must confirm reception to verify two-way audio.
+        </p>
+        <p>
+          The network check compares internet providers and public addresses as seen by Cloudflare. It cannot
+          identify your phone’s connection type. The test stops after three minutes.
+        </p>
+        <a href="/voice-check">Single-device test</a> &nbsp; <a href="/">Return to COW Mobile</a>
+      </article>
+    </main>
+    <script src="/pair.js" type="module"></script>
+  </body>
+</html>

@@ -1579,7 +1579,7 @@ p {
 }
 @media (orientation: portrait) {
   #objective {
-    top: calc(max(8px, env(safe-area-inset-top)) + 66px);
+    top: calc(max(8px, env(safe-area-inset-top)) + 113px);
     font-size: 12px;
   }
   #firstMove {
@@ -1588,5 +1588,399 @@ p {
     text-align: center;
     font-size: 12px;
     bottom: 78px;
+  }
+}
+
+/* Personal loadout and local progression */
+#career {
+  white-space: nowrap;
+  color: #ffbd62;
+  align-self: stretch;
+  position: relative;
+}
+.profile {
+  gap: 6px;
+}
+.profile button {
+  padding: 0 11px;
+}
+.kitrow:after {
+  right: 64px;
+}
+.kitrow #kit {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+#tune {
+  height: 36px;
+  width: 56px;
+  flex-shrink: 0;
+  font-size: 15px;
+  color: #ffc671;
+  border-left: 1px solid var(--line);
+}
+#tunePanel .dialog,
+#careerPanel .dialog {
+  width: min(465px, 94vw);
+  padding: 18px;
+}
+#gunTabs,
+.careerStats,
+.settingsBar,
+.resultTitle,
+.resultFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+#gunTabs {
+  margin: 12px 0;
+  gap: 4px;
+}
+#gunTabs button {
+  flex: 1;
+  min-height: 42px;
+  background: #172832;
+  color: #adbcc8;
+  font-size: 16px;
+  border-bottom: 2px solid #344753;
+}
+#gunTabs [aria-pressed='true'] {
+  color: #ffba59;
+  border-color: #ffba59;
+  background: #283339;
+}
+.opticEditor {
+  display: grid;
+  grid-template-columns: minmax(85px, 31%) 1fr;
+  align-items: center;
+  gap: 18px;
+}
+#preview {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  width: min(100%, 113px);
+  margin: auto;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 46% 61%, #233748 30%, #101f29 71%);
+  border: 5px solid #3c454a;
+  box-shadow:
+    0 0 0 3px #0a1115,
+    inset 0 0 0 4px #0c1820;
+}
+#preview i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lens);
+  box-shadow: 0 0 6px var(--lens);
+}
+#preview i:before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+#preview[data-type='ring'] i:before {
+  width: 31px;
+  height: 31px;
+  border-radius: 50%;
+  border: 2px solid var(--lens);
+}
+#preview[data-type='chevron'] i:before {
+  width: 19px;
+  height: 19px;
+  border: solid var(--lens);
+  border-width: 3px 3px 0 0;
+  transform: translate(-50%, 5px) rotate(-45deg);
+}
+#specs {
+  margin-top: 14px;
+  text-align: center;
+  font-size: 10px;
+}
+.settingsBar {
+  position: sticky;
+  top: -22px;
+  z-index: 2;
+  background: #0d1921;
+  padding: 10px 0;
+  margin: -10px 0 3px;
+}
+.settingsBar #closeSettings {
+  width: 105px;
+  min-height: 41px;
+  padding: 0 12px;
+  margin: 0;
+  font-size: 19px;
+  justify-content: center;
+}
+.settingsBar h2 {
+  margin: 0;
+}
+.dialog .check input[type='range'] {
+  width: 60%;
+  margin-left: auto;
+}
+.dialog .check input[type='checkbox'] {
+  flex-shrink: 0;
+}
+.careerStats {
+  text-align: center;
+  margin: 15px 0;
+  gap: 0;
+}
+.careerStats div {
+  flex: 1;
+  border-left: 1px solid var(--line);
+}
+.careerStats div:first-child {
+  border: 0;
+}
+.careerStats b {
+  display: block;
+  font: 800 26px Barlow;
+}
+.resultTitle h2 {
+  font: 800 34px Barlow;
+  margin: 3px 0;
+}
+#careerXP,
+#award,
+#nextRound {
+  color: #ffc367;
+}
+.levelTrack {
+  height: 5px;
+  background: #465360;
+}
+#levelBar {
+  height: 100%;
+  background: #ffb546;
+}
+#watch,
+#results {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: linear-gradient(120deg, #07141dfa, #12232ef7);
+  padding: 12px 18px;
+  border-top: 2px solid #ffbf65;
+  text-shadow: none;
+}
+#watch {
+  bottom: max(10vh, env(safe-area-inset-bottom));
+  text-align: center;
+  padding: 7px 20px;
+}
+#watch small {
+  color: #ffbf65;
+}
+#watch b {
+  font: 800 18px Barlow;
+  display: block;
+}
+#results {
+  top: 53%;
+  transform: translate(-50%, -50%);
+  width: min(465px, 94vw);
+}
+#leaders > div {
+  display: grid;
+  grid-template-columns: 39px minmax(0, 1fr) 84px 70px;
+  align-items: center;
+  gap: 5px;
+  padding: 9px 0;
+  font-size: 12px;
+  border-top: 1px solid #d8e4ed25;
+}
+#leaders > div:first-child small {
+  color: #ffc260;
+}
+#leaders b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#leaders strong,
+#leaders span {
+  text-align: right;
+}
+#leaders [data-team='0'] b {
+  color: #94d6ff;
+}
+#leaders [data-team='1'] b {
+  color: #ff9d80;
+}
+#formula {
+  font-size: 11px;
+  color: #a7bac5;
+  padding: 5px 0;
+}
+.resultFooter {
+  font-size: 13px;
+  margin-top: 7px;
+  border-top: 1px solid #8e9aa855;
+  padding-top: 11px;
+}
+#hud.watching :is(#touch, .health, .ammo, #injury, #bearing, #hitmark, #confirm, #firstMove),
+#hud.debrief > :not(.topcontrols, #matchbar, #results, #voiceStatus) {
+  display: none !important;
+}
+#hud.debrief:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #06101877;
+}
+#hip {
+  grid-area: 2/1;
+}
+#aim {
+  transform: none;
+}
+#crouch {
+  justify-self: center;
+  transform: translateY(6px);
+}
+#jump {
+  transform: none;
+}
+.round.held {
+  color: white;
+  box-shadow:
+    0 0 0 3px #ffa32a60,
+    inset 0 0 24px #ff991866;
+  border-color: #ffba4a;
+}
+@media (orientation: landscape) and (max-height: 460px) {
+  #results {
+    top: 56%;
+    padding: 8px 14px;
+  }
+  #leaders > div {
+    padding: 7px 0;
+  }
+  .resultTitle h2 {
+    font-size: 26px;
+  }
+  #tunePanel .dialog,
+  #careerPanel .dialog {
+    padding: 12px 17px;
+  }
+  #tunePanel .primary,
+  #careerPanel .primary {
+    min-height: 41px;
+    font-size: 20px;
+    margin-top: 11px;
+  }
+  #gunTabs {
+    margin: 8px 0;
+  }
+  .kitrow #kit {
+    font-size: 15px;
+  }
+  .topcontrols button {
+    padding: 4px 6px;
+    font-size: 13px;
+    min-width: 38px;
+  }
+}
+@media (orientation: landscape) and (max-width: 740px) {
+  .topcontrols {
+    gap: 2px;
+  }
+  .topcontrols button {
+    font-size: 12px;
+    padding: 3px 5px;
+    min-width: 34px;
+  }
+  .profile label {
+    display: none;
+  }
+  .kitrow #kit {
+    font-size: 14px;
+  }
+}
+@media (orientation: portrait) {
+  .profile #name {
+    width: min(29vw, 118px);
+  }
+  .profile button {
+    padding: 0 7px;
+    font-size: 14px;
+  }
+  #menu .brand {
+    font-size: 36px;
+  }
+  #leaders > div {
+    grid-template-columns: 29px minmax(0, 1fr) 61px 60px;
+    font-size: 11px;
+  }
+  .resultFooter {
+    font-size: 11px;
+  }
+  .topcontrols {
+    gap: 2px;
+  }
+  .topcontrols button {
+    font-size: 12px;
+    min-width: 37px;
+    padding: 4px 6px;
+  }
+  #firstMove {
+    bottom: 48px;
+  }
+  .careerStats small {
+    font-size: 8px;
+  }
+  #watch {
+    width: 65%;
+  }
+}
+
+@media (orientation: portrait) {
+  #matchbar {
+    top: calc(max(8px, env(safe-area-inset-top)) + 54px);
+  }
+  #matchbar .score {
+    min-width: 45px;
+    padding: 4px;
+  }
+  #matchbar .clock {
+    min-width: 68px;
+    padding: 4px;
+  }
+  #minimap {
+    top: calc(max(8px, env(safe-area-inset-top)) + 54px);
+    width: 52px;
+    height: 52px;
+  }
+  #feed {
+    top: calc(max(8px, env(safe-area-inset-top)) + 140px);
+  }
+  #voiceStatus {
+    top: calc(max(8px, env(safe-area-inset-top)) + 43px);
+  }
+}
+@media (orientation: landscape) and (max-height: 340px) {
+  .rightcontrols {
+    bottom: 60px;
+  }
+}
+@media (orientation: landscape) and (max-width: 740px) {
+  .launch {
+    width: 205px;
+  }
+  #rulesDetail,
+  #squad {
+    text-wrap: balance;
+  }
+  #firstMove {
+    font-size: 11px;
   }
 }

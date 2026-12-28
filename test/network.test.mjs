@@ -42,23 +42,27 @@ async function until(fn) {
     await wait(15);
   }
 }
-async function join(room, resume, map = 'harbor', rule = 'control') {
+async function join(room, resume, map = 'harbor', rule = 'control',pairCheck=false) {
   const sock = new WebSocket(origin + '/api/match?room=' + room + '&map=' + map + '&rule=' + rule);
   const c = {
     send: (x) => sock.send(JSON.stringify(x)),
     close: () => sock.close(1000, 'leave'),
-    signals: [],
+    messages: [], errors: [], signals: [],
     radio: [],
     self: () => c.state?.players.find((p) => p.id === c.welcome?.id),
   };
   clients.push(c);
   sock.onmessage = (e) => {
     const m = JSON.parse(e.data);
-    if (m.type === 'hello') c.send({ type: 'join', name: 'Transport QA', weapon: 'VELA', resume });
+    if (m.type === 'hello') c.send({ type: 'join', name: 'Transport QA', weapon: 'VELA', resume,pairCheck });
     if (m.type === 'probe') c.send({ type: 'probe', n: m.n });
     if (m.type === 'state') c.state = m;
     if (m.type === 'welcome') c.welcome = m;
     if (m.type === 'full') c.full = true;
+    if (m.type === 'pair-network') c.network=m;
+    if (m.type === 'chat') c.messages.push(m);
+    if (m.type === 'chat-error') c.errors.push(m.message);
+    if (m.type === 'world') c.world = m;
     if (m.type === 'signal') c.signals.push(m);
     if (m.type === 'radio') c.radio.push(m);
     if (m.type === 'pong') c.pong = m.at;
@@ -71,7 +75,7 @@ async function join(room, resume, map = 'harbor', rule = 'control') {
 
 test('Crossing requires its own ruleset and remains isolated from existing matches', async () => {
   for (const [map, rule] of [
-    ['crossing', 'control'],
+    ['crossing','precision'],['crossing','patrol'],['crossing','arsenal'],['crossing','confirmed'],['crossing', 'control'],
     ['crossing', 'engagement'],
     ['harbor', 'crossing'],
     ['meridian', 'crossing'],
@@ -228,6 +232,8 @@ test('a transient drop preserves the private seat and releases microphone consen
   const replacement = await join('RECOVER', resume);
   assert.ok(replacement.welcome.resumed);
   assert.equal(replacement.self().id, id);
+  assert.ok(a.state.matchId);
+  assert.equal(replacement.state.matchId, a.state.matchId);
   assert.equal(replacement.self().seq, 77);
   assert.equal(replacement.self().voice, false);
   assert.equal(replacement.self().disconnected, false);
@@ -249,4 +255,149 @@ test('a full match still allows a returning player to recover one of ten seats',
   assert.equal(returning.state.players.length, 10);
   returning.close();
   for (const player of clients) player.close();
+});
+
+test('Arsenal and Confirmed use isolated matches with server-controlled elevation', async () => {
+  const a = await join('NEWRULES', null, 'harbor','arsenal');
+  const b = await join('NEWRULES', null, 'harbor','confirmed');
+  assert.equal(a.state.rule,'arsenal');
+  assert.equal(b.state.rule,'confirmed');
+  assert.ok(Array.isArray(b.state.drops));
+  assert.equal(a.self().weapon,'VELA');
+  assert.notEqual(a.state.matchId, b.state.matchId);
+  for (const client of [a,b]) {
+    client.send({type:'input',seq:5,y:500,grounded:false,yaw:client.self().yaw});
+    await until(()=>client.self().seq===5);
+    assert.ok(Number.isFinite(client.self().y) && client.self().y < 500);
+    assert.equal(typeof client.self().grounded,'boolean');
+    client.close();
+  }
+});
+
+async function enableChat(peer,enabled=true,muted=[]) {
+  const at=(peer.pong||0)+1;
+  peer.send({type:'chat-settings',enabled,muted});
+  peer.send({type:'ping',at});
+  await until(()=>peer.pong===at);
+}
+
+test('team, all, and direct text use actual membership, sender and an explicit private recipient', async () => {
+  const a=await join('CHATA'),b=await join('CHATA'),c=await join('CHATA'),d=await join('CHATB');
+  await Promise.all([a,b,c,d].map(p=>enableChat(p)));
+  assert.equal(a.self().team,c.self().team);
+  assert.notEqual(a.self().team,b.self().team);
+  a.send({type:'chat',channel:'team',text:'  Up\n\u202e stairs ',name:'Fake',from:d.self().id});
+  a.send({type:'chat',channel:'all',text:'Hello everyone'});
+  a.send({type:'chat',channel:'direct',to:b.self().id,text:'Direct <img src=x>'});
+  a.send({type:'chat',channel:'direct',text:'Missing'});
+  await until(()=>a.errors.length && b.messages.length>=2 && c.messages.length>=2);
+  assert.deepEqual(c.messages.map(x=>x.channel),['team','all']);
+  assert.deepEqual(b.messages.map(x=>x.channel),['all','direct']);
+  assert.equal(c.messages[0].text,'Up stairs');
+  assert.equal(c.messages[0].name,a.self().name);
+  assert.equal(c.messages[0].from,a.self().id);
+  assert.equal(b.messages[1].to,b.self().id);
+  assert.equal(b.messages[1].recipient,b.self().name);
+  assert.equal(a.messages.length,3);
+  assert.equal(d.messages.length,0);
+  assert.ok(!JSON.stringify(c.state).includes('Direct <img'));
+  for (const client of [a,b,c,d]) client.close();
+});
+
+test('chat consent, mute, length and per-seat rate limit survive connection churn without replay', async () => {
+  const a=await join('CHATC'),b=await join('CHATC');
+  await enableChat(a);
+  const send=(target,text='Hello')=>target.send({type:'chat',channel:'all',text});
+  send(a);
+  await until(()=>a.errors.length===1);
+  await enableChat(b,true,[a.self().id]);
+  send(a);
+  await until(()=>a.errors.length===2);
+  await enableChat(b);
+  send(a,'X'.repeat(141));
+  send(a,'hello');
+  await until(()=>b.messages.length===1 && a.errors.length===3);
+  const c=await join('CHATC',a.welcome.resume);
+  await enableChat(c);
+  assert.equal(c.messages.length,0);
+  for(let i=0;i<8;i++) send(c);
+  c.send({type:'input',seq:88, yaw:c.self().yaw});
+  await until(()=>c.errors.length && c.self().seq===88);
+  assert.match(c.errors[0],/Slow down/);
+  assert.equal(b.messages.length,1);
+  await enableChat(c,false);
+  send(b);
+  await until(()=>b.errors.length===1);
+  b.close();
+  c.close();
+});
+
+test('World is opt-in across matches, pseudonymous, blockable, rate-limited and ephemeral', async () => {
+  const a=await join('WORLD1'),b=await join('WORLD2'),c=await join('WORLD3');
+  await Promise.all([a,b,c].map(p=>enableChat(p)));
+  const credential=crypto.randomUUID();
+  a.send({type:'world',enabled:true,credential});
+  b.send({type:'world',enabled:true,credential:crypto.randomUUID()});
+  await until(()=>a.world && b.world);
+  assert.ok(a.world.enabled && b.world.enabled);
+  const post=p=>p.send({type:'chat',channel:'world',text:'Test public post'});
+  post(a);
+  await until(()=>b.messages.length===1);
+  const message=b.messages[0];
+  assert.equal(message.from,a.world.id);
+  assert.notEqual(message.from,a.self().id);
+  assert.ok(!JSON.stringify(message).includes(credential));
+  assert.deepEqual(Object.keys(message).sort(),['channel','from','name','text','type']);
+  assert.equal(c.messages.length,0);
+  await enableChat(b,true,[message.from]);
+  post(a);
+  post(a);
+  await until(()=>a.errors.length===1 && a.messages.length===2);
+  assert.equal(b.messages.length,1);
+  c.send({type:'world',enabled:true,credential:crypto.randomUUID()});
+  await until(()=>c.world?.enabled);
+  assert.equal(c.messages.length,0);
+  b.send({type:'world',enabled:false});
+  await until(()=>!b.world?.enabled);
+  post(c);
+  await until(()=>a.messages.length===3);
+  assert.equal(b.messages.length,1);
+  for (const p of [a,b,c]) p.close();
+});
+
+test('Patrol and Precision maintain unique rooms and honor forced loadouts', async () => {
+  const a = await join('EXTRA',null,'meridian','patrol');
+  const b = await join('EXTRA',null,'meridian','precision');
+  assert.equal(a.state.rule,'patrol');
+  assert.ok(a.state.zone.remaining>0 && a.state.zone.remaining<=40);
+  assert.equal(b.state.rule,'precision');
+  assert.equal(b.self().weapon,'TERN');
+  assert.notEqual(a.state.matchId,b.state.matchId);
+  a.close();
+  b.close();
+});
+
+test('anonymous pair checks require a private room, exactly two testers, and mutual voice consent', async () => {
+  const tester=room=>join(room,null,'harbor','engagement',true);
+  const a=await tester('PAIR'), b=await tester('PAIR'), bystander=await join('PAIR',null,'harbor','engagement');
+  await consent(a,true);
+  await consent(bystander,true);
+  assert.equal(a.network,undefined);
+  await consent(b,true);
+  await until(()=>a.network && b.network);
+  assert.deepEqual(a.network,b.network);
+  assert.deepEqual(Object.keys(a.network).sort(),['differentAS','differentIP','type']);
+  for (const key of ['differentAS','differentIP']) assert.ok([null,true,false].includes(a.network[key]));
+  const third=await tester('PAIR');
+  a.network=b.network=undefined;
+  await consent(third,true);
+  assert.equal(a.network,undefined);
+  assert.equal(third.network,undefined);
+  assert.equal(bystander.network,undefined);
+  const x=await tester('PUBLIC'),y=await tester('PUBLIC');
+  await consent(x,true);
+  await consent(y,true);
+  assert.equal(x.network,undefined);
+  assert.equal(y.network,undefined);
+  for(const peer of [a,b,bystander,third,x,y])peer.close();
 });

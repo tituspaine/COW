@@ -1,3 +1,4 @@
+import { floorCutout } from './architecture.mjs';
 // Static arena mesh compiler. Faces share baked directional lighting and a small
 // set of repeating photographic textures. The floor gets a separate light map.
 import * as T from 'three';
@@ -22,7 +23,7 @@ export function preload(map) {
     'concrete_slab_wall_02',
     'painted_metal_shutter',
     'plywood',
-    ...(map === 'crossing' ? ['quay'] : []),
+    ...(map === 'crossing' ? ['quay', 'interior'] : []),
     ...(map !== 'meridian' ? ['harbor-sky', 'asphalt_02'] : ['alpine-sky', 'snow_02', 'snow_04']),
   ])
     photo(n);
@@ -236,6 +237,7 @@ function ground(scene, snow, map, sky, hue) {
  ${
    map === MAPS.crossing
      ? `
+ ${floorCutout}
  vec2 curb=abs(uv);
  vec2 pave=uv*vec2(1.4,2.65);pave.x+=.5*mod(floor(pave.y),2.);
  vec2 paver=abs(fract(pave)-.5);

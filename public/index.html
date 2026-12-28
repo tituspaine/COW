@@ -16,6 +16,7 @@
     <link rel="preload" href="/Barlow.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/front.webp" as="image" />
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/chat.css" />
   </head>
   <body>
     <canvas id="world" aria-label="COW Mobile game world"></canvas>
@@ -27,8 +28,8 @@
         <div class="kicker">18+ &nbsp; / &nbsp; Content warning</div>
         <h1>Before you play</h1>
         <p>
-          Fictional military combat with gunfire, blood effects, loud sounds and flashes. Voice chat is
-          optional and unmoderated.
+          Fictional military combat with gunfire, blood effects, loud sounds and flashes. Voice and text chat
+          are optional and unmoderated.
         </p>
         <label class="check"><input id="age" type="checkbox" /> I confirm I am 18 or older</label>
         <button id="accept" disabled class="primary">Enter game <b>››</b></button>
@@ -46,7 +47,8 @@
             autocomplete="off"
             spellcheck="false"
             placeholder="Operator"
-          /><button id="settings" aria-label="Settings and controls">Settings</button>
+          /><button id="career" aria-label="View local career">Lv 1</button
+          ><button id="settings" aria-label="Settings and controls">Settings</button>
         </div>
       </header>
       <main class="loadout">
@@ -69,15 +71,19 @@
               <option value="crossing">Moving front</option>
               <option value="engagement">Team engagement</option>
               <option value="control">Sector control</option>
+              <option value="arsenal">Arsenal</option>
+              <option value="confirmed">Tag confirmed</option>
+              <option value="patrol">Patrol</option>
+              <option value="precision">Precision</option>
             </select>
           </div>
-          <div class="row">
+          <div class="row kitrow">
             <label for="kit">Loadout</label
             ><select id="kit">
               <option value="VELA">Vela R4 · Rifle</option>
               <option value="ARK">Ark C9 · Compact</option>
-              <option value="TERN">Tern M7 · Marksman</option>
-            </select>
+              <option value="TERN">Tern M7 · Marksman</option></select
+            ><button id="tune" aria-label="Customize weapon sights">Sights</button>
           </div>
           <div id="practiceFields" class="row hidden">
             <label for="difficulty">Bot skill</label
@@ -107,7 +113,7 @@
         <button id="play" class="primary">Deploy <b>››</b></button>
         <div id="squad"></div>
       </div>
-      <div class="tiny" id="build">0.3.0</div>
+      <div class="tiny" id="build">0.4.0</div>
     </section>
     <div id="deployScreen" class="hidden">
       <div>
@@ -138,6 +144,16 @@
       <div id="cross"><i></i><i></i><i></i><i></i><b></b></div>
       <div id="hitmark">×</div>
       <div id="notice"></div>
+      <div id="watch" class="hidden"><small id="watchTime"></small><b id="watchName"></b></div>
+      <section id="results" class="hidden">
+        <div class="resultTitle">
+          <h2 id="outcome"></h2>
+          <small id="nextRound"></small>
+        </div>
+        <div id="leaders"></div>
+        <div id="formula"></div>
+        <div class="resultFooter"><span id="rank"></span><strong id="award"></strong></div>
+      </section>
       <div id="confirm"></div>
       <div id="injury"></div>
       <div id="bearing"></div>
@@ -152,8 +168,8 @@
         <small id="reloadStatus">READY</small>
       </div>
       <div class="topcontrols">
-        <button id="voice" title="Voice chat" disabled>MIC OFF</button><button id="scoreButton">SCORE</button
-        ><button id="pause" aria-label="Pause"></button>
+        <button id="voice" title="Voice chat" disabled>MIC OFF</button><button id="chatButton">Chat</button
+        ><button id="scoreButton">SCORE</button><button id="pause" aria-label="Pause"></button>
       </div>
       <div id="touch">
         <div id="look"></div>
@@ -166,6 +182,7 @@
         <div class="rightcontrols">
           <button id="aim" class="round" aria-label="Aim down sights">ADS</button
           ><button id="fire" class="round fire" aria-label="Fire">Fire</button
+          ><button id="hip" class="round" aria-label="Hip fire">Hip</button
           ><button id="jump" class="round">Jump</button
           ><button id="crouch" class="round" aria-label="Crouch or slide">Low</button
           ><button id="reload" class="round" aria-label="Reload">↻</button>
@@ -177,9 +194,61 @@
       </div>
       <div id="voiceStatus" role="status"></div>
     </section>
+    <section id="careerPanel" class="overlay hidden">
+      <div class="dialog">
+        <small>Local career · This browser</small>
+        <div class="resultTitle">
+          <h2 id="careerLevel"></h2>
+          <strong id="careerXP"></strong>
+        </div>
+        <div class="levelTrack"><div id="levelBar"></div></div>
+        <div class="careerStats">
+          <div><b id="career-matches"></b><small>Matches</small></div>
+          <div><b id="career-wins"></b><small>Wins</small></div>
+          <div><b id="career-kills"></b><small>Kills</small></div>
+          <div><b id="career-mvp"></b><small>MVP</small></div>
+        </div>
+        <p>
+          Finish an online match for 50 XP, plus 50 for a win, 25 for MVP and 1 for every 10 match points.
+          Clearing browser data resets your progress.
+        </p>
+        <button class="primary" id="closeCareer">Back</button>
+      </div>
+    </section>
+    <section id="tunePanel" class="overlay hidden">
+      <div class="dialog">
+        <small>Weapon sights · Saved per weapon</small>
+        <div id="gunTabs"></div>
+        <div class="opticEditor">
+          <div id="preview" aria-hidden="true"><i></i></div>
+          <div>
+            <label class="row"
+              >Reticle<select id="reticle">
+                <option value="dot">Dot</option>
+                <option value="ring">Ring</option>
+                <option value="chevron">Chevron</option>
+              </select></label
+            >
+            <label class="row"
+              >Color<select id="sightColor">
+                <option value="#ff4936">Red</option>
+                <option value="#a5ff53">Lime</option>
+                <option value="#58e6ff">Ice</option>
+                <option value="#ffbb45">Amber</option>
+              </select></label
+            >
+          </div>
+        </div>
+        <div id="specs" class="tiny"></div>
+        <button id="saveSight" class="primary">Save sights</button>
+      </div>
+    </section>
     <section id="settingsPanel" class="overlay hidden">
       <div class="dialog">
-        <h2>Settings</h2>
+        <div class="settingsBar">
+          <h2>Settings</h2>
+          <button id="closeSettings" class="primary">Done</button>
+        </div>
         <label class="row"
           >Graphics<select id="quality">
             <option value="auto">Adaptive</option>
@@ -188,8 +257,14 @@
           </select></label
         >
         <label class="check"
-          >Sensitivity<input id="sensitivity" type="range" min=".4" max="2.8" step=".1" value="1"
+          >Look speed<input id="sensitivity" type="range" min=".4" max="2.8" step=".1" value="1"
         /></label>
+        <label class="check"
+          >ADS speed<input id="adsSensitivity" type="range" min=".2" max="2" step=".05" value=".6"
+        /></label>
+        <label class="check"
+          ><input id="autoADS" type="checkbox" /> Aim while holding Fire on touchscreens</label
+        >
         <label class="check"
           ><input id="assist" type="checkbox" /> Touch aim slowdown near visible opponents</label
         >
@@ -201,11 +276,13 @@
         <label class="check"><input id="stats" type="checkbox" /> Show frame rate</label>
         <p>
           Move with your left thumb. Push forward to sprint, then tap Low to slide. Jump to stand back up.
-          Drag anywhere on the right to aim, or hold Fire and drag. Tap ADS to use the sights.
+          Drag the right side to look. Hold Fire and drag to track. With auto aim-down-sights enabled, Hip
+          shoots without zoom. Tap ADS to keep your sights raised.
         </p>
         <p>
           Last Crossing moves from backup power to the ticket hall to ferry boarding. Hold each marked zone
-          uncontested. The final zone earns double points. Shoot the metal shutters to open shortcuts.
+          uncontested. The final zone earns double points. Shoot shutters and doors to open shortcuts. Jump
+          through shop windows and climb the stairs.
         </p>
         <p>
           Keyboard and mouse · WASD to move, Shift to sprint, C to crouch or slide, Space to jump, R to
@@ -222,7 +299,6 @@
           style="display: inline-block; color: var(--lime); padding: 6px 0"
           >Check voice network without a microphone</a
         >
-        <button id="closeSettings" class="primary">Done</button>
       </div>
     </section>
     <section id="pausePanel" class="overlay hidden">

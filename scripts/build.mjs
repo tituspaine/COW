@@ -25,3 +25,11 @@ await build({
   target: ['es2022', 'safari16'],
   outfile: 'public/offline.js',
 });
+await build({
+  entryPoints: ['src/pair.mjs'],
+  bundle: true,
+  minify: true,
+  format: 'esm',
+  target: ['es2022', 'safari16'],
+  outfile: 'public/pair.js',
+});

@@ -655,6 +655,52 @@ function createRig(id) {
   for (const shell of shells) shell.visible = false;
   return { id, root, sight, magazine, hand, handle, flash, shells, rest: hand.position.z };
 }
+// Reticle material is local to the active optic. Repaint only when the preset changes.
+function setReticle(shape = 'ring', color = '#ff4936') {
+  const mark = this.gear?.sight?.mark;
+  if (!mark || mark.userData.key === shape + color) return;
+  mark.userData.key = shape + color;
+  const map = mark.material.map,
+    ctx = map.image.getContext('2d');
+  ctx.setTransform(1, 0, 0, 0.5, 256, 128);
+  ctx.clearRect(-256, -256, 512, 512);
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 12;
+  ctx.strokeStyle = color;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 8;
+  ctx.fillStyle = color;
+  if (this.gear.id === 'TERN') {
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#161616';
+    for (let j = 0; j < 4; j++) {
+      ctx.rotate(half);
+      ctx.fillRect(74, -2, 155, 4);
+      for (let i = 0; i < 4; i++) ctx.fillRect(87 + i * 31, -9, 3, 18);
+    }
+    ctx.restore();
+  }
+  if (shape === 'ring') {
+    for (let j = 0; j < 4; j++) {
+      ctx.beginPath();
+      ctx.arc(0, 0, 58, 0.18 + j * half, (j + 1) * half - 0.18);
+      ctx.stroke();
+    }
+  }
+  ctx.beginPath();
+  if (shape === 'chevron') {
+    ctx.moveTo(-43, 39);
+    ctx.lineTo(0, 0);
+    ctx.lineTo(43, 39);
+    ctx.lineWidth = 12;
+    ctx.stroke();
+  } else {
+    ctx.arc(0, 0, shape === 'ring' ? 10 : 14, 0, tau);
+    ctx.fill();
+  }
+  map.needsUpdate = true;
+}
 function buildWeapon(id) {
   if (this.weaponRig) this.weaponScene.remove(this.weaponRig);
   this.gearCache ??= new Map();
@@ -744,14 +790,15 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
   m.turn = damper(m.turn, clamp(turn, -3, 3), 10, dt);
   m.nod = damper(m.nod, clamp(nod, -2, 2), 12, dt);
   m.draw = max(0, m.draw - dt * 2.4);
-  if (m.air > 0.015 && me.y <= 0.01) m.drop = 0.045;
-  m.air = me.y || 0;
+  const airborne = me.grounded === undefined ? me.y > 0.01 : !me.grounded;
+  if (m.air && !airborne) m.drop = 0.035;
+  m.air = airborne;
   m.drop *= Math.exp(-dt * 13);
   if (me.hp < m.lastHP) m.flinch = 0.064;
   m.lastHP = me.hp;
   m.flinch *= Math.exp(-dt * 9);
   const response = reduced ? 0.16 : 1,
-    run = m.sprint * response,
+    run = m.sprint * response * hip,
     sway = hip * response,
     cycle = m.cycle,
     dy = sway * m.move * sin(cycle * 2) * 0.008,
@@ -803,6 +850,14 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
   magazine.position.set(-0.013 * draw, -0.048 - 0.292 * draw, -0.207 + 0.071 * draw);
   magazine.rotation.z = draw * 0.24;
   handle.position.z = rack * 0.075 + recoil * 0.87;
+  // Keep the sight on the camera ray under recoil, slide, landing and sprint cancellation.
+  // Rotate the weapon around the optic when fully raised.
+  const centered = soft(0.52, 0.985, ads);
+  if (centered > 0) {
+    up.copy(sight.mark.position).applyQuaternion(root.quaternion);
+    root.position.x += (-up.x - root.position.x) * centered;
+    root.position.y += (-up.y - root.position.y) * centered;
+  }
   sight.mark.visible = ads > 0.43;
   sight.mark.material.opacity = soft(0.42, 0.9, ads);
   sight.glass.material.opacity = 0.055 + 0.07 * hip;
@@ -1175,7 +1230,7 @@ function updateActor(dt, a, p, t) {
     duck = u.duck,
     slider = u.slide,
     stride = u.motion * (1 - fall) * (1 - slider);
-  const air = clamp((p.y || 0) * 3, 0, 1),
+  const air = p.grounded === undefined ? clamp((p.y || 0) * 3, 0, 1) : Number(!p.grounded),
     run = !!(p.sprint && !p.aim) ? stride : 0;
   const hip = 0.911 - 0.344 * duck - 0.031 * stride + 0.011 * cos(u.walk * 2) * stride - 0.066 * slider;
   const progress = p.reloading > 0 ? 1 - p.reloading / WEAPONS[p.weapon].reload : 0;
@@ -1190,7 +1245,8 @@ function updateActor(dt, a, p, t) {
     side = (cos(yaw) * vx - sin(yaw) * vz) / max(0.01, speed);
   a.visible = true;
   a.position.y = p.y || 0;
-  u.shade.position.set(0, 0.031 - a.position.y, 0.17 * fall);
+  u.shade.visible = air < 0.3;
+  u.shade.position.set(0, 0.031, 0.17 * fall);
   u.shade.scale.set(1.18 - 0.33 * air, 1.02 + 2.02 * fall - 0.38 * air, 1);
   b[0].position.set(0.023 * stride * sin(u.walk), hip + (0.189 - hip) * fall, duck * 0.088 * (1 - fall));
   b[1].rotation.set(
@@ -1243,5 +1299,5 @@ function updateActor(dt, a, p, t) {
   }
 }
 export function installEquipment(World) {
-  Object.assign(World.prototype, { buildWeapon, updateWeapon, makeActor, updateActor });
+  Object.assign(World.prototype, { setReticle, buildWeapon, updateWeapon, makeActor, updateActor });
 }

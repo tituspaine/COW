@@ -1,3 +1,4 @@
+import { rooms } from './architecture.mjs';
 // Last Crossing. Distances in metres. Structural footprints come from the
 // authority. All other geometry is finish work or lies outside the playspace.
 import * as T from 'three';
@@ -155,7 +156,7 @@ export function buildQuay({ scene, map, rn, box, wall, face, beam, lights, floor
     if (kind === 'shutter') continue;
     const side = Math.sign(z) || 1;
     if (kind === 'warehouse') {
-      shop(x, z, w, d, h + (x < -30 ? 6 : 7.6), Math.floor((x + 45) * 3) + (z > 0 ? 1 : 0), true);
+      continue;
     } else if (kind === 'wall' && Math.abs(z) < 10) {
       box(x, 0, z, w, h, d, 0x8c8578, slab, 3, 1.4);
       sides(x, z, w, d, (p, f, label, len) => {
@@ -360,6 +361,7 @@ export function buildQuay({ scene, map, rn, box, wall, face, beam, lights, floor
     );
   }
   setupWater(scene, photo);
+  floor.userData.interior = rooms({ scene, photo, box, beam, lights, sign });
   return setupMotion(scene, floor, photo, box, beam, sign, batches);
 }
 

@@ -1,3 +1,4 @@
+import { BUILDINGS } from './interiors.mjs';
 import * as T from 'three';
 import { angle, clamp, MAPS } from './sim.mjs';
 import { terrain, preload } from './terrain.mjs';
@@ -7,6 +8,7 @@ const damp = (a, b, s, t) => a + (b - a) * (1 - Math.exp(-s * t));
 const shotColor = new T.Color();
 function release(root) {
   root?.traverse((o) => {
+    if (o.isInstancedMesh) o.dispose();
     if (!o.geometry?.userData?.equipmentShared) o.geometry?.dispose();
     o.userData?.model?.skeleton?.dispose();
     if (o.material && !o.material.userData.equipmentShared) {
@@ -98,6 +100,9 @@ export class World {
     this.kick = this.flash = this.bob = this.aimBlend = this.duck = this.roll = this.death = 0;
     if (this.mapName === name) {
       this.clearActors();
+      this.drops([]);
+      this.scars.count = 0;
+      this.scar = 0;
       this.particles.fill(0);
       this.tracers.fill(0);
       return;
@@ -105,6 +110,8 @@ export class World {
     release(this.scene);
     this.actors.clear();
     this.zone = null;
+    this.tags = null;
+    this.dropList = [];
     this.mapName = name;
     preload(name);
     const snow = name === 'meridian',
@@ -189,7 +196,7 @@ export class World {
       release(this.zone);
       this.zone = null;
     }
-    if (rule === 'control' || rule === 'crossing') {
+    if (rule === 'control' || rule === 'crossing' || rule === 'patrol') {
       this.zone = new T.Mesh(
         new T.RingGeometry(5.31, 5.5, 80),
         new T.MeshBasicMaterial({
@@ -205,9 +212,32 @@ export class World {
       this.scene.add(this.zone);
     }
   }
+  drops(list = []) {
+    this.dropList = list;
+    if (!this.tags && list.length) {
+      const shape = new T.BoxGeometry(0.27, 0.39, 0.059);
+      this.tags = new T.InstancedMesh(shape, new T.MeshBasicMaterial({ toneMapped: false }), 64);
+      this.tags.frustumCulled = false;
+      this.tagPose = new T.Object3D();
+      this.tagColor = new T.Color();
+      this.scene.add(this.tags);
+    }
+    if (this.tags) {
+      this.tags.count = Math.min(64, list.length);
+      for (let i = 0; i < this.tags.count; i++)
+        this.tags.setColorAt(i, this.tagColor.setHex(list[i].team ? 0xff7534 : 0x4bd2ff));
+      if (this.tags.instanceColor) this.tags.instanceColor.needsUpdate = true;
+    }
+  }
   zoneState(zone) {
+    if (this.zone && zone) this.zone.position.set(zone.x || 0, 0.039, zone.z || 0);
     if (this.zone && zone && this.mapName === 'crossing') {
+      if (this.previousStage > zone.phase) {
+        this.scar = this.scars.count = 0;
+      }
+      this.previousStage = zone.phase;
       this.floor.userData.crossing.sync(zone);
+      this.floor.userData.interior.sync(zone.broken);
       this.zone.position.set(zone.x, 0.039, zone.z);
       this.zone.scale.setScalar(zone.radius / 5.5);
     }
@@ -217,6 +247,17 @@ export class World {
       );
   }
   newEffects() {
+    // Static impact marks use a single bounded instanced draw per level.
+    this.scar = 0;
+    this.scars = new T.InstancedMesh(
+      new T.IcosahedronGeometry(0.043, 0),
+      new T.MeshBasicMaterial({ color: 0x241f1b, toneMapped: false }),
+      88,
+    );
+    this.scars.count = 0;
+    this.scars.frustumCulled = false;
+    this.scene.add(this.scars);
+    this.scarPose = new T.Object3D();
     this.particles = new Float32Array(112 * 10);
     this.tracers = new Float32Array(14 * 7);
     this.pi = this.ti = 0;
@@ -248,6 +289,7 @@ export class World {
     this.flash = reduced ? 0 : 0.041;
   }
   applyEvent(e, me, reduced, feedback = true) {
+    if (e.type === 'break' && !reduced) this.floor.userData.interior?.hit(e);
     if (e.type !== 'shot') return;
     if (e.id === me && feedback) this.pop(e.weapon, reduced);
     let dx = -Math.sin(e.yaw),
@@ -262,6 +304,16 @@ export class World {
       this.tracers.set([e.x + d * dx, h + dy * d - 0.05, e.z + d * dz, x, y, z, 0.072], (this.ti++ % 14) * 7);
     }
     if (e.surface === 'air') return;
+    if (!e.hit && (e.surface === 'wall' || e.surface === 'ground') && Number.isFinite(x + y + z)) {
+      const m = this.scarPose;
+      m.position.set(x - dx * 0.012, y - dy * 0.012, z - dz * 0.012);
+      m.scale.set(1, e.surface === 'ground' ? 0.24 : 0.88, 1);
+      m.rotation.y = Math.random() * 6;
+      m.updateMatrix();
+      this.scars.setMatrixAt(this.scar++ % 88, m.matrix);
+      this.scars.count = Math.min(this.scar, 88);
+      this.scars.instanceMatrix.needsUpdate = true;
+    }
     for (let i = 0; i < (reduced ? 2 : e.hit ? 10 : 7); i++) {
       const c = e.hit && !reduced ? 0x93211b : i < 3 && !reduced ? 0xffc86f : 0xbfb6a3;
       const k = (this.pi++ % 112) * 10;
@@ -316,7 +368,7 @@ export class World {
   }
   reflection() {
     const u = this.floor.material.uniforms;
-    if (!this.mirror || this.mapName === 'meridian') {
+    if (!this.mirror || this.indoors || this.mapName === 'meridian') {
       u.mirrorPower.value = 0;
       return;
     }
@@ -356,15 +408,21 @@ export class World {
     let bob = reduced
       ? 0
       : (Math.sin(this.bob) * 0.022 * movement + 0.002 * Math.sin(t * 2)) * (1 - this.aimBlend);
-    cam.position.set(me.x, Math.max(0.28, 1.63 - this.duck + bob + (me.y || 0) - 1.16 * this.death), me.z);
+    const feet = me.y || 0;
+    const canSmooth = me.grounded && me.id === this.lastView && Math.abs(this.lastY - feet) < 0.46;
+    this.lastY = canSmooth ? damp(this.lastY, feet, 21, dt) : feet;
+    this.lastView = me.id;
+    cam.position.set(me.x, this.lastY + Math.max(0.28, 1.63 - this.duck + bob - 1.16 * this.death), me.z);
     this.roll = damp(
       this.roll,
-      reduced ? 0 : -inp.x * 0.016 - movement * Math.sin(this.bob * 0.5) * 0.004 - (me.slide > 0 ? 0.09 : 0),
+      reduced
+        ? 0
+        : -(inp.x || 0) * 0.016 - movement * Math.sin(this.bob * 0.5) * 0.004 - (me.slide > 0 ? 0.09 : 0),
       12,
       dt,
     );
     cam.rotation.set(
-      inp.pitch + (reduced ? 0 : this.kick * 0.156) - this.death * 0.13,
+      inp.pitch - this.death * 0.13,
       inp.yaw,
       this.roll + this.death * (reduced ? 0 : 0.43),
       'YXZ',
@@ -387,8 +445,26 @@ export class World {
     this.weather.material.uniforms.time.value = t % 32768;
     this.weather.visible = !reduced;
     if (this.mapName === 'crossing') {
+      this.indoors =
+        feet < 6.36 &&
+        BUILDINGS.some((b) => Math.abs(me.x - b.x) < b.w / 2 && Math.abs(me.z - b.z) < b.d / 2);
+      this.weather.visible &&= !this.indoors;
+      this.floor.userData.interior.frame(dt, reduced);
       this.floor.userData.crossing.frame(t, dt, reduced);
       this.weather.visible &&= Math.abs(me.x) > 10.4 || Math.abs(me.z) > 9.5;
+    }
+    if (this.mapName !== 'crossing') this.indoors = false;
+    if (this.tags?.count) {
+      for (let i = 0; i < this.tags.count; i++) {
+        const d = this.dropList[i],
+          p = this.tagPose;
+        p.position.set(d.x, (d.y || 0) + 0.755 + 0.088 * Math.sin(3 * t + i), d.z);
+        p.rotation.set(0.14, t * 2.2 + i, 0.41);
+        p.scale.setScalar(d.ttl < 3 ? 0.73 + 0.25 * Math.sin(t * 8) : 1);
+        p.updateMatrix();
+        this.tags.setMatrixAt(i, p.matrix);
+      }
+      this.tags.instanceMatrix.needsUpdate = true;
     }
     this.stepEffects(dt);
     for (const p of players) {

@@ -354,6 +354,38 @@ export function createSound() {
       play('clip', gain * 0.65, 0.72, pan, 3050, delay + 0.033);
     }
   }
+  function structure(e, me) {
+    if (!playing || !enabled || !me || ctx?.state !== 'running') return;
+    const dx = e.x - me.x,
+      dz = e.z - me.z;
+    const d = Math.max(0.5, Math.hypot(dx, dz, (e.y || 0) - (me.y || 0)));
+    const p = (dx * Math.cos(me.yaw) - dz * Math.sin(me.yaw)) / d;
+    const gain = 0.34 / (1 + d * 0.12),
+      delay = d / 343;
+    if (e.type === 'fall') {
+      play('noise', gain, 0.83, p, 390, delay, true, 0.22);
+      impact(gain * 0.35, 84, 0.136, delay);
+      return;
+    }
+    if (e.kind === 'glass') {
+      play('noise', gain, 0.86, p, 11600, delay, true, 0.11);
+      for (let j = 0; j < 7; j++) {
+        let hz = random(1970, 7270);
+        resonance(
+          hz,
+          hz * 0.91,
+          gain * random(0.08, 0.24),
+          clamp(p + random(-0.13, 0.13), -1, 1),
+          random(0.065, 0.267),
+          delay + 0.006 + j * j * 0.009,
+        );
+      }
+    } else {
+      play('rack', gain, 0.64, p, 2700, delay, true);
+      play('noise', gain, 0.8, p, 760, delay + 0.01, true, 0.23);
+      play('seat', gain * 0.96, 0.67, p, 1400, delay + 0.198);
+    }
+  }
   function crossingSound(c, view) {
     const stage = c.phase ?? 0,
       remaining = c.time ?? (2 - stage) * 100 + (c.remaining ?? 100);
@@ -426,7 +458,7 @@ export function createSound() {
       }
       foot.seen = elapsed;
       const speed = Math.hypot(p.vx || 0, p.vz || 0),
-        airborne = p.y > 0.034,
+        airborne = p.grounded === undefined ? p.y > 0.034 : !p.grounded,
         landing = foot.air && !airborne;
       foot.air = airborne;
       if (!landing && (airborne || p.slide > 0 || speed < 0.42 || foot.next > elapsed)) continue;
@@ -434,7 +466,8 @@ export function createSound() {
       const pan = (dx * cy - dz * sy) / d,
         eye = (view.y || 0) + (view.crouch ? 1.25 : 1.63);
       const hidden =
-        sightDistance(view.x, eye, view.z, dx / d, (0.22 - eye) / d, dz / d, layout, d) < d - 0.1;
+        sightDistance(view.x, eye, view.z, dx / d, ((p.y || 0) + 0.22 - eye) / d, dz / d, layout, d) <
+        d - 0.1;
       const v =
         ((landing ? 1.4 : p.crouch ? 0.23 : p.sprint ? 1.15 : 0.83) * (hidden ? 0.35 : 1) * (1 - d / 21)) /
         (1 + d * 0.13);
@@ -494,7 +527,7 @@ export function createSound() {
       steps = 0;
       return;
     }
-    const airborne = me.y > 0.024,
+    const airborne = me.grounded === undefined ? me.y > 0.024 : !me.grounded,
       slide = me.slide > 0;
     if (!airborne && wasAir) {
       step(1.44);
@@ -553,5 +586,5 @@ export function createSound() {
     }
     voices.clear();
   }
-  return { init, update, shot, hit, stop, battle, contact };
+  return { init, update, shot, hit, stop, battle, contact, structure };
 }

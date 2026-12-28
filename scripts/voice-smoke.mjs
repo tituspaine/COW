@@ -34,7 +34,7 @@ const code = await readFile(new URL('../src/voice.mjs', import.meta.url), 'utf8'
 // Node WebSocket mode tests local client code against a remote match endpoint.
 // Chromium may load worklets outside Playwright's page route interception.
 const fixture =
-  nodeWs && radio ? await readFile(new URL('../public/radio-capture.js', import.meta.url), 'utf8') : null;
+  nodeWs && !relayOnly ? await readFile(new URL('../public/radio-capture.js', import.meta.url), 'utf8') : null;
 const browsers = [];
 async function createClient(name) {
   const browser = await chromium.launch({
@@ -82,10 +82,11 @@ async function createClient(name) {
     async ({ room, name, relayOnly, key, radio, crossing, fixture }) => {
       const { createTransport } = await import('/__voice.js');
       window.media = [];
+      window.iceCodes = [];
+      window.candidateTypes = [];
       window.rounds = [];
       window.sockets = [];
-      if (radio) {
-        if (fixture) {
+      if (fixture) {
           const add = Worklet.prototype.addModule;
           Worklet.prototype.addModule = async function (url, options) {
             if (url !== '/radio-capture.js') return add.call(this, url, options);
@@ -97,6 +98,7 @@ async function createClient(name) {
             }
           };
         }
+      if (radio) {
         const start = AudioBufferSourceNode.prototype.start;
         // Count only fresh, non-silent 60 ms decoded voice buffers in a running
         // context. Replacing the stats object isolates each rejoin from old frames.
@@ -137,6 +139,8 @@ async function createClient(name) {
                   }
                 : options,
           );
+          this.addEventListener('icecandidateerror',event=>window.iceCodes.push(event.errorCode));
+          this.addEventListener('icecandidate',event=>{if(event.candidate)window.candidateTypes.push(event.candidate.type);});
           window.media.push(this);
         }
         setConfiguration(options) {
@@ -286,7 +290,7 @@ try {
           network: window.net,
           radio: window.radioStats,
           error: window.error,
-          connections: window.media.map((p) => [p.connectionState, p.iceConnectionState, p.signalingState]),
+          iceCodes:window.iceCodes,candidateTypes:window.candidateTypes,connections: window.media.map((p) => [p.connectionState, p.iceConnectionState, p.signalingState]),
         }))
         .catch(() => null),
     );

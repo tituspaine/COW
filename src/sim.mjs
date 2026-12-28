@@ -1,4 +1,5 @@
-export const VERSION = '0.3.0';
+import { LEVEL, BREAKABLES, basementAt, nearBuilding, moveIndoors, interiorRay } from './interiors.mjs';
+export const VERSION = '0.4.0';
 export const TICK = 1 / 20,
   LIMIT = 41,
   RADIUS = 0.39,
@@ -159,12 +160,22 @@ const crossingMaps = Array.from({ length: 4 }, (_, mask) =>
         blocks: MAPS.crossing.blocks.filter((b) => b[5] !== 'shutter' || !(mask & (1 << b[6]))),
       },
 );
+// Keep static visibility graphs separate from each match's breakable surfaces.
+const streets = crossingMaps.map((map) => ({ blocks: map.blocks.filter((b) => b[5] !== 'warehouse') }));
 export function matchMap(name, zone) {
   if (name !== 'crossing') return MAPS[name];
   const hp = zone?.shutters;
-  return crossingMaps[Number(hp?.[0] === 0) + 2 * Number(hp?.[1] === 0)];
+  const index = Number(hp?.[0] === 0) + 2 * Number(hp?.[1] === 0);
+  return { ...crossingMaps[index], street: streets[index], broken: zone?.broken || [] };
 }
-function firstZone(crossing) {
+const PATROL = [
+  { name: 'Center', x: 0 },
+  { name: 'West', x: -20 },
+  { name: 'East', x: 20 },
+];
+function firstZone(crossing, rule) {
+  if (!crossing && rule === 'patrol')
+    return { ...PATROL[0], z: 0, radius: 5.5, phase: 0, remaining: 40, owner: -1, contested: false };
   const neutral = { owner: -1, contested: false };
   return crossing
     ? {
@@ -175,6 +186,7 @@ function firstZone(crossing) {
         held: [0, 0],
         shutters: [SHUTTER_HP, SHUTTER_HP],
         wins: [],
+        broken: [],
       }
     : neutral;
 }
@@ -233,19 +245,23 @@ export function move(p, input, map, dt) {
     vz = p.vz || 0;
   p.y = p.y || 0;
   p.vy = p.vy || 0;
+  const localMap = map === MAPS.crossing ? matchMap('crossing') : map;
+  p.grounded = (p.grounded ?? (!p.y && !p.vy)) && !p.vy;
+  p.landSpeed = 0;
   p.slideLock = Math.max(0, (p.slideLock || 0) - dt);
   p.slide = Math.max(0, (p.slide || 0) - dt);
   if (p.slide < 1e-7) p.slide = 0;
-  if (input.crouch && !p.crouch && p.sprint && !p.slideLock && !p.y && Math.hypot(vx, vz) > 5) {
+  if (input.crouch && !p.crouch && p.sprint && !p.slideLock && p.grounded && Math.hypot(vx, vz) > 5) {
     p.slide = 0.55;
     p.slideLock = 1.35;
   }
-  if (input.jump && !p.jumpHeld && !p.y) {
+  if (input.jump && !p.jumpHeld && p.grounded) {
     p.vy = 4.25;
+    p.grounded = false;
     p.slide = 0;
   }
   p.jumpHeld = input.jump;
-  p.crouch = (input.crouch && !p.y && !p.vy) || p.slide > 0;
+  p.crouch = (input.crouch && p.grounded) || p.slide > 0;
   p.aim = input.aim;
   p.sprint = !!(
     input.sprint &&
@@ -261,30 +277,42 @@ export function move(p, input, map, dt) {
     cos = Math.cos(input.yaw);
   const ex = p.slide ? 0 : (input.x * cos - input.z * sin) * speed,
     ez = p.slide ? 0 : (-input.x * sin - input.z * cos) * speed;
-  const k = p.slide ? 1.45 : p.y > 0 ? 5 : ex || ez ? 19 : 28;
+  const k = p.slide ? 1.45 : !p.grounded ? 5 : ex || ez ? 19 : 28;
   const factor = (1 - Math.exp(-k * dt)) / k;
   const dx = ex * dt + (vx - ex) * factor,
     dz = ez * dt + (vz - ez) * factor;
   vx += (ex - vx) * k * factor;
   vz += (ez - vz) * k * factor;
-  if (!blocked(p.x + dx, p.z, map)) p.x += dx;
-  else {
-    p.x = clipAxis(p.x, p.z, dx, map, 0);
-    vx = 0;
-  }
-  if (!blocked(p.x, p.z + dz, map)) p.z += dz;
-  else {
-    p.z = clipAxis(p.x, p.z, dz, map, 1);
-    vz = 0;
+  const building = localMap.street && (!p.bot || p.mind?.raid) && nearBuilding(p.x, p.z);
+  if (building) {
+    const [stopX, stopZ] = moveIndoors(p, dx, dz, dt, building, localMap, (x, z) =>
+      blocked(x, z, localMap.street),
+    );
+    if (stopX) vx = 0;
+    if (stopZ) vz = 0;
+  } else {
+    if (!blocked(p.x + dx, p.z, map)) p.x += dx;
+    else {
+      p.x = clipAxis(p.x, p.z, dx, map, 0);
+      vx = 0;
+    }
+    if (!blocked(p.x, p.z + dz, map)) p.z += dz;
+    else {
+      p.z = clipAxis(p.x, p.z, dz, map, 1);
+      vz = 0;
+    }
   }
   p.vx = Math.abs(vx) > 0.001 ? vx : 0;
   p.vz = Math.abs(vz) > 0.001 ? vz : 0;
   p.yaw = input.yaw;
   p.pitch = input.pitch;
-  if (p.y > 0 || p.vy > 0) {
+  if (!building && (p.y > 0 || p.vy > 0)) {
+    p.grounded = false;
     p.y += p.vy * dt - 5.85 * dt * dt;
     p.vy -= 11.7 * dt;
     if (p.y <= 0) {
+      p.landSpeed = -p.vy;
+      p.grounded = true;
       p.y = 0;
       p.vy = 0;
     }
@@ -334,18 +362,33 @@ function boundary(x, z, dx, dz) {
     dz === 0 ? Infinity : (Math.sign(dz) * 41.75 - z) / dz,
   );
 }
-export function sightDistance(x, y, z, dx, slope, dz, map, max = 100) {
+export function sightDistance(x, y, z, dx, slope, dz, map, max = 100, contact = null, seeGlass = false) {
   const edge = boundary(x, z, dx, dz);
-  let n = Math.min(max, slope < 0 ? -y / slope : Infinity, y + slope * edge <= 2.5 ? edge : Infinity);
-  for (const b of map.blocks) n = Math.min(n, rayBox(x, z, dx, dz, b, 0, y, slope));
-  return n;
+  if (map === MAPS.crossing) map = matchMap('crossing');
+  let ground = slope < 0 && y >= 0 ? -y / slope : Infinity;
+  if (map.street && ground < max && basementAt(x + ground * dx, z + ground * dz)) ground = Infinity;
+  let n = Math.min(max, ground, y + slope * edge <= 2.5 ? edge : Infinity);
+  for (const b of (map.street || map).blocks) n = Math.min(n, rayBox(x, z, dx, dz, b, 0, y, slope));
+  return map.street ? interiorRay(x, y, z, dx, slope, dz, map, n, contact, seeGlass) : n;
 }
 export function lineOfSight(a, b, map) {
   const d = dist(a, b),
     h = eye(a);
   return (
     d > 0.001 &&
-    sightDistance(a.x, h, a.z, (b.x - a.x) / d, (eye(b) - 0.12 - h) / d, (b.z - a.z) / d, map, d) >= d - 0.001
+    sightDistance(
+      a.x,
+      h,
+      a.z,
+      (b.x - a.x) / d,
+      (eye(b) - 0.12 - h) / d,
+      (b.z - a.z) / d,
+      map,
+      d,
+      null,
+      true,
+    ) >=
+      d - 0.001
   );
 }
 const SPAWNS = [
@@ -370,11 +413,20 @@ export function createMatch(
   difficulty = 'regular',
 ) {
   return {
+    matchId: crypto.randomUUID(),
     mapName: validKey(MAPS, mapName) ? mapName : 'harbor',
+    drops: [],
+    dropSerial: 0,
+    damageToFixtures: new Map(),
     mode,
-    rule: mapName === 'crossing' ? 'crossing' : rule === 'control' ? 'control' : 'engagement',
+    rule:
+      mapName === 'crossing'
+        ? 'crossing'
+        : ['control', 'arsenal', 'confirmed', 'patrol', 'precision'].includes(rule)
+          ? rule
+          : 'engagement',
     difficulty: validKey(DIFFICULTY, difficulty) ? difficulty : 'regular',
-    zone: firstZone(mapName === 'crossing'),
+    zone: firstZone(mapName === 'crossing', rule),
     botCount: clamp(Math.floor(finite(bots)), 0, 9),
     players: new Map(),
     time: mapName === 'crossing' ? STAGE * CROSSING.length : ROUND,
@@ -406,10 +458,13 @@ export function addPlayer(m, id, name, weapon = 'VELA', bot = false, preferredTe
     id,
     name: String(name).slice(0, 18),
     team,
-    weapon: validKey(WEAPONS, weapon) ? weapon : 'VELA',
+    weapon:
+      m.rule === 'precision' ? 'TERN' : m.rule !== 'arsenal' && validKey(WEAPONS, weapon) ? weapon : 'VELA',
     bot,
     kills: 0,
     deaths: 0,
+    confirms: 0,
+    denies: 0,
     voice: false,
     seq: 0,
     lastInput: 0,
@@ -467,9 +522,12 @@ function respawn(m, p) {
     slide: 0,
     slideLock: 0,
     jumpHeld: false,
+    grounded: true,
+    landSpeed: 0,
+    breakThrough: null,
     hp: 100,
     ammo: WEAPONS[p.weapon].mag,
-    cooldown: 0.14,
+    cooldown: 0,
     reloading: 0,
     recoil: 0,
     firing: 0,
@@ -544,7 +602,7 @@ function clearRoute(a, b, map) {
   return true;
 }
 function corners(map) {
-  if (navigation.has(map)) return navigation.get(map);
+  if (navigation.has(map.blocks)) return navigation.get(map.blocks);
   const nodes = [];
   for (const [x, z, w, d] of map.blocks)
     for (const i of [-1, 1])
@@ -561,7 +619,7 @@ function corners(map) {
       a.links.push([j, d]);
       b.links.push([i, d]);
     }
-  navigation.set(map, nodes);
+  navigation.set(map.blocks, nodes);
   return nodes;
 }
 export function routeTo(start, goal, map) {
@@ -612,6 +670,11 @@ function patrol(m, p, brain, map) {
   if (m.rule === 'crossing') {
     const a = brain.phase + brain.lane * 2.09;
     return { x: m.zone.x + Math.cos(a) * 2.4, z: m.zone.z + Math.sin(a) * 2.4 };
+  }
+  if (m.rule === 'patrol') {
+    const a = brain.phase + brain.lane * 2.09;
+    const pt = { x: m.zone.x + Math.cos(a) * 2.15, z: Math.sin(a) * 2.15 };
+    return blocked(pt.x, pt.z, map, 0.65) ? { x: m.zone.x, z: 0 } : pt;
   }
   if (m.rule === 'control') {
     const a = brain.phase + brain.search * 0.79;
@@ -678,6 +741,99 @@ function scan(m, p, brain, map, level) {
     }
   }
 }
+// Send one flanker to investigate a shot or a visible hostile. It follows
+// physical landings in each direction, so stacked flights never shortcut
+// through a ceiling. Other bots remain committed to the objective.
+function investigate(m, map) {
+  if (m.tick % 10 !== 1) return;
+  for (const q of m.players.values()) {
+    if (q.bot || q.hp <= 0 || q.disconnected) continue;
+    const b = nearBuilding(q.x, q.z);
+    if (!b || Math.abs(q.x - b.x) >= b.w / 2 || Math.abs(q.z - b.z) >= b.d / 2) continue;
+    const side = Math.sign(b.z),
+      entry = { x: b.x, z: b.z - side * (b.d / 2 + 1.15) };
+    let scout = null,
+      best = Infinity;
+    for (const p of m.players.values()) {
+      if (!p.bot || p.team === q.team || p.hp <= 0) continue;
+      if (p.mind.raid) return;
+      const d = dist(p, q);
+      if ((p.raidAfter || 0) > m.tick || d > 32) continue;
+      if (
+        m.tick - q.lastShot > 42 &&
+        (Math.abs(angle(bearing(p, q) - p.yaw)) > 1.35 || !lineOfSight(p, q, map))
+      )
+        continue;
+      const cost = dist(p, entry) + (p.mind.lane === 2 ? 0 : 8);
+      if (cost < best) {
+        scout = p;
+        best = cost;
+      }
+    }
+    if (!scout) continue;
+    const path = routeTo(scout, entry, map);
+    if (!path.length) continue;
+    const floor = clamp(Math.round(q.y / LEVEL), b.basement ? -1 : 0, 2);
+    const rooms = [];
+    function add(x, z) {
+      const node = { x, z: b.z + z };
+      if (!rooms.length || dist(rooms[rooms.length - 1], node) > 0.1) rooms.push(node);
+    }
+    add(b.x, -side * 3.4);
+    const approach = Math.sign(floor) * 3.4;
+    for (let level = 0; level < Math.abs(floor); level++) {
+      add(b.x, approach);
+      add(b.stairX, approach);
+      add(b.stairX, -approach);
+      add(b.x, -approach);
+    }
+    add(b.x, 0);
+    add(b.x, q.z > b.z ? 2.6 : -2.6);
+    scout.mind.raid = {
+      path: [...path, ...rooms],
+      entry,
+      target: q.id,
+      visited: [],
+      returning: false,
+      stuck: 0,
+    };
+    return;
+  }
+}
+function raidTarget(m, p, dt) {
+  const r = p.mind.raid;
+  if (!r) return;
+  const q = m.players.get(r.target);
+  const current = r.path[0];
+  const d = current ? dist(p, current) : 0;
+  if (current && d < 0.24) {
+    const pt = r.path.shift();
+    if (!r.returning && (r.visited.length || pt === r.entry)) r.visited.push(pt);
+    r.best = Infinity;
+    r.stuck = 0;
+  } else if (d < (r.best ?? Infinity) - 0.05) {
+    r.best = d;
+    r.stuck = 0;
+  } else r.stuck += dt;
+  if (!r.returning && (!r.path.length || !q?.hp || q.disconnected || r.stuck > 1)) {
+    r.path = r.visited.reverse();
+    r.returning = true;
+    r.best = Infinity;
+    r.stuck = 0;
+  }
+  if (!r.path.length || r.stuck > 2) {
+    p.mind.raid = null;
+    p.mind.routeAt = 0;
+    p.raidAfter = m.tick + 400;
+    return;
+  }
+  return r.path[0];
+}
+function advanceRaid(p, destination, input) {
+  const offset = input.yaw - bearing(p, destination),
+    magnitude = Math.min(1, dist(p, destination) * 2.5);
+  return sanitizeInput({ ...input, x: Math.sin(offset) * magnitude, z: Math.cos(offset) * magnitude });
+}
 function botInput(m, p, map, dt) {
   const brain = p.mind,
     level = DIFFICULTY[m.difficulty];
@@ -690,15 +846,16 @@ function botInput(m, p, map, dt) {
     brain.scan = 0.12 + p.ai * 0.05;
     scan(m, p, brain, map, level);
   }
+  const destination = raidTarget(m, p, dt);
   const target = m.players.get(brain.target);
   const t = m.tick * TICK + brain.phase;
-  const push = m.rule === 'crossing' && dist(p, m.zone) > 7 && brain.lane !== 2;
+  const push = (m.rule === 'crossing' || m.rule === 'patrol') && dist(p, m.zone) > 7 && brain.lane !== 2;
   if (
     target &&
     target.hp > 0 &&
     !target.protect &&
     !target.disconnected &&
-    (!push || dist(p, target) < 14) &&
+    (destination || !push || dist(p, target) < 14) &&
     lineOfSight(p, target, map)
   ) {
     const d = dist(p, target),
@@ -716,7 +873,7 @@ function botInput(m, p, map, dt) {
     if (brain.react <= 0) brain.burst -= dt;
     const strafe = Math.sin(t * 1.95) * 0.66;
     const z = d > 17 ? 0.75 : d < 5 ? -0.6 : 0.08;
-    return sanitizeInput({
+    const attack = sanitizeInput({
       yaw,
       pitch: p.pitch + clamp(pitch - p.pitch, -dt * 1.75, dt * 1.75),
       fire,
@@ -725,6 +882,15 @@ function botInput(m, p, map, dt) {
       z,
       crouch: p.reloading > 0 && d > 8,
       reload: !p.ammo,
+    });
+    return destination ? advanceRaid(p, destination, attack) : attack;
+  }
+  if (destination) {
+    const yaw = angle(p.yaw + clamp(angle(bearing(p, destination) - p.yaw), -dt * 4.3, dt * 4.3));
+    return advanceRaid(p, destination, {
+      yaw,
+      pitch: p.pitch * 0.77,
+      reload: p.ammo < WEAPONS[p.weapon].mag * 0.25,
     });
   }
   // A sealed shutter on the direct route is a destructible obstacle. Bots
@@ -754,11 +920,21 @@ function botInput(m, p, map, dt) {
     brain.lastSeen &&
     (m.rule !== 'crossing' || dist(brain.lastSeen, m.zone) < 12) &&
     brain.lastSeen;
-  const goal = hunt || brain.waypoint || (brain.waypoint = patrol(m, p, brain, map));
+  let tag = null,
+    bestTag = 28;
+  if (m.rule === 'confirmed')
+    for (const drop of m.drops) {
+      const reach = dist(drop, p) + (drop.team === p.team ? 4 : 0);
+      if (reach < bestTag) {
+        tag = drop;
+        bestTag = reach;
+      }
+    }
+  const goal = tag || hunt || brain.waypoint || (brain.waypoint = patrol(m, p, brain, map));
   const close = dist(p, goal) < 1;
   if (close) {
     if (hunt) brain.remember = 0;
-    else if (m.rule === 'control' || m.rule === 'crossing')
+    else if (m.rule === 'control' || m.rule === 'crossing' || m.rule === 'patrol')
       return sanitizeInput({ yaw: angle(p.yaw + dt * 0.8), reload: p.ammo < WEAPONS[p.weapon].mag * 0.6 });
     else {
       brain.search++;
@@ -848,6 +1024,26 @@ function bodyHit(p, q, dx, dz, y, slope, max) {
   }
   return hit;
 }
+function damageFixture(m, p, part, damage) {
+  if (!part || part.breakId === undefined || m.zone.broken.includes(part.breakId)) return;
+  const k = part.breakId;
+  const hp = (m.damageToFixtures.get(k) ?? (part.kind === 'door' ? 45 : 1)) - damage;
+  if (hp > 0) {
+    m.damageToFixtures.set(k, hp);
+    return;
+  }
+  m.damageToFixtures.delete(k);
+  m.zone.broken.push(k);
+  m.events.push({
+    type: 'break',
+    id: p.id,
+    breakId: k,
+    kind: part.kind,
+    x: part.x,
+    y: part.y + part.h / 2,
+    z: part.z,
+  });
+}
 function shoot(m, p, map) {
   const w = WEAPONS[p.weapon];
   p.ammo--;
@@ -858,7 +1054,7 @@ function shoot(m, p, map) {
   const movement = Math.min(1, Math.hypot(p.vx, p.vz) / 5);
   const spread =
     w.spread *
-    ((p.aim ? 0.1 : 0.65) + movement * (p.aim ? 0.22 : 0.5) + p.recoil * 0.29 + (p.y ? 0.7 : 0)) *
+    ((p.aim ? 0.1 : 0.65) + movement * (p.aim ? 0.22 : 0.5) + p.recoil * 0.29 + (!p.grounded ? 0.7 : 0)) *
     (p.crouch ? 0.76 : 1);
   const yaw = angle(p.yaw + (Math.random() - 0.5) * spread);
   const pitch = p.pitch + (Math.random() - 0.5) * spread + p.recoil * (p.aim ? 0.003 : 0.006);
@@ -867,7 +1063,8 @@ function shoot(m, p, map) {
     dz = -Math.cos(yaw),
     slope = Math.tan(pitch);
   const range = w.range * Math.cos(pitch);
-  let nearest = sightDistance(p.x, y, p.z, dx, slope, dz, map, range);
+  const trace = {};
+  let nearest = sightDistance(p.x, y, p.z, dx, slope, dz, map, range, trace);
   let victim = null,
     contact = null;
   const rewind = !p.bot && m.mode === 'team' ? clamp((finite(p.rttMs) + 55) / 50, 0, 3) : 0;
@@ -898,6 +1095,18 @@ function shoot(m, p, map) {
   };
   m.events.push(e);
   if (!victim) {
+    if (trace.piece) {
+      const piece = trace.piece;
+      e.surface =
+        piece.breakId !== undefined
+          ? piece.kind
+          : piece.kind === 'floor' || piece.kind === 'step'
+            ? 'ground'
+            : 'wall';
+      e.breakId = piece.breakId;
+      damageFixture(m, p, piece, w.damage);
+      return;
+    }
     if (m.rule === 'crossing' && e.surface === 'wall') {
       for (let index = 0; index < 2; index++) {
         const door = MAPS.crossing.blocks[index];
@@ -918,12 +1127,15 @@ function shoot(m, p, map) {
   }
   const falloff = 1 - clamp((nearest - w.falloff) / (w.range - w.falloff), 0, 1) * 0.38;
   const factor = p.bot ? DIFFICULTY[m.difficulty].damage : 1;
-  const damage = Math.round(
-    w.damage *
-      factor *
-      falloff *
-      (contact.headshot ? (p.weapon === 'TERN' ? 1.95 : 1.65) : contact.limb ? 0.77 : 1),
-  );
+  const damage =
+    m.rule === 'precision'
+      ? Math.round((contact.limb ? 70 : 100) * factor)
+      : Math.round(
+          w.damage *
+            factor *
+            falloff *
+            (contact.headshot ? (p.weapon === 'TERN' ? 1.95 : 1.65) : contact.limb ? 0.77 : 1),
+        );
   e.damage = Math.min(victim.hp, damage);
   victim.hp -= e.damage;
   victim.regen = 5;
@@ -932,7 +1144,10 @@ function shoot(m, p, map) {
     victim.bufferedShot = null;
     victim.deaths++;
     p.kills++;
-    if (m.rule === 'engagement') m.score[p.team]++;
+    if (m.rule === 'engagement' || m.rule === 'arsenal' || m.rule === 'precision') m.score[p.team]++;
+    if (m.rule === 'confirmed') {
+      m.drops.push({ id: ++m.dropSerial, x: victim.x, y: 0, z: victim.z, team: victim.team, ttl: 25 });
+    }
     m.events.push({
       type: 'kill',
       id: p.id,
@@ -943,6 +1158,45 @@ function shoot(m, p, map) {
       weapon: p.weapon,
       headshot: e.headshot,
     });
+    if (m.rule === 'arsenal') {
+      p.weapon = ['VELA', 'ARK', 'TERN'][p.kills % 3];
+      p.ammo = WEAPONS[p.weapon].mag;
+      p.reloading = 0;
+      p.cooldown = 0.32;
+      p.recoil = 0;
+      p.bufferedShot = null;
+      m.events.push({ type: 'progression', id: p.id, weapon: p.weapon });
+    }
+  }
+}
+function collectDrops(m, dt, map) {
+  for (let n = m.drops.length - 1; n >= 0; n--) {
+    const tag = m.drops[n];
+    tag.ttl -= dt;
+    if (tag.ttl <= 1e-7) {
+      m.drops.splice(n, 1);
+      continue;
+    }
+    if (tag.ttl > 24.8) continue;
+    let nearest = null,
+      r = 1.3;
+    for (const p of m.players.values()) {
+      if (p.hp <= 0 || p.disconnected) continue;
+      const d = dist(p, tag);
+      if (d >= r) continue;
+      if (d > 0.001 && wallDistance(p.x, p.z, (tag.x - p.x) / d, (tag.z - p.z) / d, map) < d) continue;
+      nearest = p;
+      r = d;
+    }
+    if (!nearest) continue;
+    const denied = tag.team === nearest.team;
+    if (denied) nearest.denies++;
+    else {
+      nearest.confirms++;
+      m.score[nearest.team]++;
+    }
+    m.events.push({ type: 'pickup', id: nearest.id, team: nearest.team, denied, dropId: tag.id });
+    m.drops.splice(n, 1);
   }
 }
 function roundEnd(m) {
@@ -967,6 +1221,18 @@ function zoneControl(m, dt) {
     m.points[team] += dt * (zone.weight || 1);
     m.score[team] = Math.floor(m.points[team] + 1e-7);
     if (zone.held) zone.held[team] += dt;
+  }
+  if (m.rule === 'patrol') {
+    zone.remaining = Math.max(0, zone.remaining - dt);
+    if (zone.remaining < 1e-7 && m.time > 0 && Math.max(...m.score) < 75) {
+      zone.phase = (zone.phase + 1) % PATROL.length;
+      Object.assign(zone, PATROL[zone.phase], { remaining: 40, owner: -1, contested: false });
+      m.events.push({ type: 'phase', phase: zone.phase, x: zone.x, z: zone.z, name: zone.name });
+      for (const p of m.players.values())
+        if (p.bot)
+          Object.assign(p.mind, { waypoint: null, route: [], routeAt: 0, target: null, remember: 0 });
+    }
+    return;
   }
   if (m.rule !== 'crossing') return;
   zone.remaining = Math.max(0, zone.remaining - dt);
@@ -998,9 +1264,14 @@ export function advance(m, dt = TICK) {
       m.time = m.rule === 'crossing' ? STAGE * CROSSING.length : ROUND;
       m.score = [0, 0];
       m.points = [0, 0];
-      m.zone = firstZone(m.rule === 'crossing');
+      m.zone = firstZone(m.rule === 'crossing', m.rule);
+      m.damageToFixtures.clear();
+      m.drops = [];
       for (const p of m.players.values()) {
         p.kills = 0;
+        p.denies = 0;
+        p.confirms = 0;
+        if (m.rule === 'arsenal') p.weapon = 'VELA';
         p.deaths = 0;
         p.held = 0;
         respawn(m, p);
@@ -1010,6 +1281,7 @@ export function advance(m, dt = TICK) {
   }
   m.time = Math.max(0, m.time - dt);
   if (m.time < 1e-7) m.time = 0;
+  if (m.rule === 'crossing') investigate(m, map);
   // Snapshot everyone before motion, then resolve shots from the same time slice.
   for (const p of m.players.values()) {
     if (p.hp <= 0) {
@@ -1058,6 +1330,24 @@ export function advance(m, dt = TICK) {
     }
     p.intent = null;
     move(p, i, map, dt);
+    if (p.breakThrough != null) {
+      damageFixture(m, p, BREAKABLES[p.breakThrough], 1);
+      p.breakThrough = null;
+    }
+    if (p.landSpeed > 8.1) {
+      const damage = Math.min(p.hp, Math.round(15 * (p.landSpeed - 8.1)));
+      if (damage > 0) {
+        p.hp -= damage;
+        p.regen = 5;
+        m.events.push({ type: 'fall', id: p.id, damage, x: p.x, y: p.y, z: p.z });
+        if (p.hp <= 0) {
+          p.dead = 3;
+          p.deaths++;
+          p.bufferedShot = null;
+          continue;
+        }
+      }
+    }
     if ((i.reload || !p.ammo) && p.ammo < w.mag && !p.reloading) p.reloading = w.reload;
     if (!p.ammo || p.reloading || p.disconnected) p.bufferedShot = null;
     else if (tap && p.cooldown > 1e-7 && p.cooldown <= TICK + 1e-7) p.bufferedShot = { seq: tap };
@@ -1074,8 +1364,22 @@ export function advance(m, dt = TICK) {
     if (p.trigger) shoot(m, p, map);
     p.trigger = false;
   }
-  if (m.rule !== 'engagement') zoneControl(m, dt);
-  if (!m.time || (m.rule !== 'crossing' && Math.max(...m.score) >= (m.rule === 'control' ? 60 : 30)))
+  if (m.rule === 'control' || m.rule === 'crossing' || m.rule === 'patrol') zoneControl(m, dt);
+  if (m.rule === 'confirmed') collectDrops(m, dt, map);
+  if (
+    !m.time ||
+    (m.rule !== 'crossing' &&
+      Math.max(...m.score) >=
+        (m.rule === 'control'
+          ? 60
+          : m.rule === 'confirmed'
+            ? 20
+            : m.rule === 'patrol'
+              ? 75
+              : m.rule === 'precision'
+                ? 25
+                : 30))
+  )
     roundEnd(m);
 }
 export function applyInput(m, p, v) {
@@ -1098,6 +1402,8 @@ const round3 = (v) => Math.round(v * 1000) / 1000;
 export function snapshot(m) {
   return {
     type: 'state',
+    matchId: m.matchId,
+    drops: m.drops.map((t) => ({ ...t, x: round3(t.x), z: round3(t.z), ttl: round3(t.ttl) })),
     tick: m.tick,
     time: round3(m.time),
     score: [...m.score],
@@ -1109,8 +1415,11 @@ export function snapshot(m) {
             remaining: round3(m.zone.remaining),
             shutters: [...m.zone.shutters],
             wins: [...m.zone.wins],
+            broken: [...m.zone.broken],
           }
-        : { ...m.zone },
+        : m.rule === 'patrol'
+          ? { ...m.zone, remaining: round3(m.zone.remaining) }
+          : { ...m.zone },
     rule: m.rule,
     round: m.round,
     finished: round3(m.finished),
@@ -1129,6 +1438,9 @@ export function snapshot(m) {
       hp: Math.ceil(p.hp),
       ammo: p.ammo,
       kills: p.kills,
+      grounded: p.grounded,
+      confirms: p.confirms,
+      denies: p.denies,
       held: round3(p.held),
       deaths: p.deaths,
       team: p.team,

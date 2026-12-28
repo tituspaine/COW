@@ -39,7 +39,7 @@ export default {
       const room = u.searchParams.get('room') || 'PUBLIC',
         map = u.searchParams.get('map') || 'harbor',
         rule = u.searchParams.get('rule') || 'engagement';
-      const compatible = map === 'crossing' ? rule === 'crossing' : ['engagement', 'control'].includes(rule);
+      const compatible = map === 'crossing' ? rule === 'crossing' : ['engagement', 'control', 'confirmed', 'arsenal','precision','patrol'].includes(rule);
       if (!/^[A-Z0-9]{4,10}$/.test(room) || !validKey(MAPS, map) || !compatible)
         return json({ error: 'Invalid room' }, 400);
       if (env.JOIN_LIMIT) {
@@ -89,6 +89,23 @@ function validSignal(d, allowRadio) {
   return media?.length === 1 && media[0] === 'm=audio';
 }
 
+const cleanText = (text) =>
+  typeof text === 'string' && text.length <= 140
+    ? text.normalize('NFC').replace(/[\p{Cc}\p{Cf}\p{Cs}\s]+/gu, ' ').trim()
+    : '';
+function blockList(values) {
+  return new Set(Array.isArray(values) ? values.slice(0, 100).filter((v) =>
+    typeof v === 'string' && /^[a-f0-9-]{32,36}$/.test(v)) : []);
+}
+function consume(bucket, now, capacity, period) {
+  bucket.credit = Math.min(capacity, bucket.credit + Math.max(0, now - bucket.at) / period);
+  bucket.at = now;
+  if (bucket.credit < 1) return false;
+  bucket.credit--;
+  return true;
+}
+const notice = (message) => ({type:'chat-error',message});
+
 export class MatchRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -99,6 +116,9 @@ export class MatchRoom extends DurableObject {
   }
   async fetch(r) {
     const url = new URL(r.url);
+    // Only MatchRoom calls this internal endpoint. The public Worker never
+    // routes /world here, nor does it forward client headers to this room.
+    if (url.pathname === '/world') return this.worldSocket(r);
     // Leave a few unauthenticated slots so a full room can still resume a seat.
     if (this.connections.size >= MAX_PLAYERS + 4) return json({ error: 'Match busy' }, 503);
     if (!this.match) {
@@ -129,6 +149,7 @@ export class MatchRoom extends DurableObject {
         started: now,
         probeAt: 0,
         ip: r.headers.get('CF-Connecting-IP') || 'unknown',
+        asn: r.cf?.asn || null,
       };
     this.connections.set(id, peer);
     server.addEventListener('message', (e) => this.message(peer, e.data));
@@ -154,6 +175,133 @@ export class MatchRoom extends DurableObject {
     } catch {
       this.remove(peer);
     }
+  }
+  worldSocket(r) {
+    const id = r.headers.get('x-player');
+    const name = decodeURIComponent(r.headers.get('x-name'));
+    if (this.connections.size >= 96 || this.connections.has(id)) return json({ error: 'Busy' }, 409);
+    const [client, server] = Object.values(new WebSocketPair());
+    server.accept();
+    const peer = { server, id };
+    this.connections.set(id,peer);
+    const now = Date.now();
+    this.worldQuota ??= { credit: 8, at: now };
+    this.speakerQuota ??= new Map();
+    for (const [key,bucket] of this.speakerQuota) {
+      if (now - bucket.at > 30000 && !this.connections.has(key)) this.speakerQuota.delete(key);
+    }
+    const quota = this.speakerQuota.get(id) ?? { credit: 2, at: now };
+    this.speakerQuota.set(id, quota);
+    server.addEventListener('close', () => this.remove(peer));
+    server.addEventListener('error', () => this.remove(peer));
+    server.addEventListener('message', ({data}) => {
+      const text = cleanText(data);
+      if (!text || !this.current(peer)) return;
+      const time = Date.now();
+      if (!consume(quota,time,2,4000) || !consume(this.worldQuota,time,8,350))
+        return this.send(peer,notice('World chat is busy. Try again in a few seconds.'));
+      const packet = JSON.stringify({type:'chat',channel:'world',from:id,name,text});
+      for (const receiver of this.connections.values())
+        if (!(receiver.server.bufferedAmount > 16384)) this.send(receiver, packet);
+    });
+    return new Response(null, {status:101, webSocket:client});
+  }
+  closeWorld(peer) {
+    const session = peer.world;
+    peer.world = null;
+    try {session?.socket?.close(1000,'unsubscribe');} catch {}
+  }
+  async subscribe(peer,p,x,now) {
+    const unavailable = {type:'world',enabled:false};
+    if (x.enabled !== true) {
+      this.closeWorld(peer);
+      return this.send(peer, unavailable);
+    }
+    if (peer.world) return;
+    if (!peer.chatEnabled || typeof x.credential !== 'string' ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(x.credential) ||
+      now - (peer.seat.worldAttempt || 0) < 2000) return this.send(peer,unavailable);
+    peer.seat.worldAttempt = now;
+    const session = peer.world = {};
+    const active = () => this.current(peer) && peer.world === session;
+    const end = () => {
+      if (!active()) return;
+      this.closeWorld(peer);
+      this.send(peer, unavailable);
+    };
+    try {
+      // Only this pseudonym, the callsign, and the text reach the shared
+      // channel. The browser credential never enters storage or another room.
+      const hash = await crypto.subtle.digest('SHA-256',new TextEncoder().encode('cow-world-v1/'+x.credential));
+      const id = Array.from(new Uint8Array(hash,0,16), b => b.toString(16).padStart(2,'0')).join('');
+      if (!active()) return;
+      const response = await this.env.MATCH.getByName('world:v1').fetch('https://internal/world',{
+        headers:{Upgrade:'websocket','x-player':id,'x-name':encodeURIComponent(p.name)}
+      });
+      const socket = session.socket = response.webSocket;
+      if (!socket) return end();
+      socket.accept();
+      if (!active()) return socket.close(1000,'cancelled');
+      socket.addEventListener('close', end);
+      socket.addEventListener('error', end);
+      socket.addEventListener('message', ({data}) => {
+        if (!active() || !peer.chatEnabled || peer.server.bufferedAmount > 16384) return;
+        const event = JSON.parse(data);
+        if (!peer.chatMuted.has(event.from)) this.send(peer,data);
+      });
+      this.send(peer, {type:'world',enabled:true,id});
+    } catch {end();}
+  }
+  chat(peer, p, x, now) {
+    const quota = peer.seat.chatQuota ??= {credit:4,at:now};
+    if (!consume(quota,now,4,1500)) {
+      if (now - (quota.warned || 0) >= 1500) {
+        quota.warned = now;
+        this.send(peer,notice('Slow down. Try again in two seconds.'));
+      }
+      return;
+    }
+    if (!peer.chatEnabled || p.bot || p.disconnected) return;
+    const {channel,to} = x;
+    const text = cleanText(x.text);
+    if (!text || !['team','all','direct','world'].includes(channel) ||
+        (channel === 'direct' ? typeof to !== 'string' : to !== undefined))
+      return this.send(peer,notice('Choose a channel and enter up to 140 characters.'));
+    if (channel === 'world') {
+      const socket = peer.world?.socket;
+      if (socket?.readyState === 1) {
+        try {socket.send(text); return;} catch {}
+      }
+      return this.send(peer,notice('Join World to send a public message.'));
+    }
+    const packet = {type:'chat',channel,from:peer.id,name:p.name,text};
+    let count = 0;
+    for (const other of this.connections.values()) {
+      if (other === peer || !other.chatEnabled || !other.joined || other.chatMuted.has(peer.id) ||
+          peer.chatMuted.has(other.id) || other.server.bufferedAmount > 16384) continue;
+      const target = this.match.players.get(other.id);
+      if (!target || target.bot || target.disconnected || (channel === 'team' && p.team !== target.team)) continue;
+      if (channel === 'direct') {
+        if (to !== other.id) continue;
+        packet.to = to;
+        packet.recipient = target.name;
+      }
+      this.send(other,packet);
+      count++;
+    }
+    this.send(peer,count ? packet : notice(channel === 'direct' ? 'Player unavailable.' : 'No listeners in this channel.'));
+  }
+  pairNetwork() {
+    if (this.match.voiceScope!=='room') return;
+    const testers = Array.from(this.connections.values()).filter(client=>client.joined && client.pairCheck);
+    if (testers.length!==2 || !testers.every(client=>this.match.players.get(client.id)?.voice)) return;
+    const [a,b] = testers;
+    const result = {
+      type:'pair-network',
+      differentAS:a.asn && b.asn ? a.asn!==b.asn:null,
+      differentIP:a.ip!=='unknown' && b.ip!=='unknown' ? a.ip!==b.ip:null,
+    };
+    for (const target of testers) this.send(target,result);
   }
   disableVoice(p) {
     if (!p?.voice) return;
@@ -217,6 +365,7 @@ export class MatchRoom extends DurableObject {
   }
   remove(peer, leave = false, code = 1000, reason = '') {
     if (!this.current(peer)) return;
+    this.closeWorld(peer);
     this.connections.delete(peer.id);
     try {
       peer.server.close(code, reason);
@@ -285,6 +434,9 @@ export class MatchRoom extends DurableObject {
     }
     peer.joined = true;
     peer.seat = seat;
+    peer.pairCheck = x.pairCheck === true;
+    peer.chatEnabled = false;
+    peer.chatMuted = new Set();
     this.send(peer, {
       type: 'welcome',
       id: peer.id,
@@ -383,6 +535,14 @@ export class MatchRoom extends DurableObject {
     if (!peer.joined) return;
     const p = this.match.players.get(peer.id);
     if (!p) return;
+    if (x.type === 'chat-settings') {
+      peer.chatEnabled = x.enabled === true;
+      peer.chatMuted = blockList(x.muted);
+      if (!peer.chatEnabled) this.closeWorld(peer);
+      return;
+    }
+    if (x.type === 'world') return this.subscribe(peer,p,x,now);
+    if (x.type === 'chat') return this.chat(peer,p,x,now);
     if (x.type === 'input') {
       if (applyInput(this.match, p, x)) peer.last = now;
       return;
@@ -407,8 +567,11 @@ export class MatchRoom extends DurableObject {
       if (!peer.radio) peer.radioSequence = -1;
       peer.radio = x.enabled === true && x.radio === true;
       if (x.enabled === true) {
-        if (!p.voice) peer.lastIce = 0;
-        p.voice = true;
+        if(!p.voice) {
+          peer.lastIce = 0;
+          p.voice = true;
+          if(peer.pairCheck) this.pairNetwork();
+        }
       } else this.disableVoice(p);
       return;
     }

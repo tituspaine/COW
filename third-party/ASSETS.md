@@ -4,6 +4,7 @@ The game uses original layouts, geometry, animation and simulation. Visual refer
 
 ## Art and audio
 
+- interior.webp is a brick, plaster, oak and painted door texture atlas generated with OpenAI ImageGen for the traversable buildings.
 - quay.webp is an original architectural texture atlas made with OpenAI ImageGen for the 3D waterfront.
 - front.webp is original generated lobby art created with OpenAI ImageGen for this project. Gameplay renders independently in Three.js.
 - foley.mp3 is an original OpenAI Sound effects recording for COW Mobile. src/sound.mjs selects effects from the recording and mixes synthesized footsteps, wind, impact and other sounds.

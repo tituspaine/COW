@@ -6,3 +6,4 @@ public/offline.js
 .env.*
 .dev.vars
 *.log
+public/pair.js

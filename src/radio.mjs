@@ -8,7 +8,7 @@ const decode = Float32Array.from({ length: 256 }, (_, code) => {
   const value = (((bits & 15) * 8 + 132) << ((bits >> 4) & 7)) - 132;
   return (bits & 128 ? -value : value) / 32768;
 });
-export function createRadio(onFrame) {
+export function createRadio(onFrame,pairTest) {
   const Audio = window.AudioContext || window.webkitAudioContext;
   let context = null,
     starting = null,
@@ -130,7 +130,7 @@ export function createRadio(onFrame) {
     if (!queue) {
       if (speakers.size >= 10) return;
       const gain = context.createGain();
-      gain.gain.value = 0.79;
+      gain.gain.value = pairTest ? 0 : 0.79;
       gain.connect(master);
       queue = { voices: new Set(), gain, next: 0 };
       speakers.set(pid, queue);
@@ -145,13 +145,18 @@ export function createRadio(onFrame) {
       out = buffer.getChannelData(0);
     for (let i = 0; i < samples; i++) out[i] = decode[bytes.charCodeAt(i)];
     if (discontinuity) for (let i = 0; i < 36; i++) out[i] *= i / 36;
+    // Compute before scheduling as the browser can detach the channel array.
+    const testSignal = pairTest && out.some((sample) => Math.abs(sample)>0.002);
     const voice = context.createBufferSource();
     voice.buffer = buffer;
     voice.connect(queue.gain);
     voice.onended = () => {
       queue.voices.delete(voice);
       voice.disconnect();
-      if (context?.state === 'running' && speakers.get(pid) === queue) onPlayed?.();
+      if (context?.state === 'running' && speakers.get(pid) === queue) {
+        onPlayed?.();
+        if(testSignal) pairTest.received('Radio');
+      }
     };
     queue.voices.add(voice);
     voice.start(at);

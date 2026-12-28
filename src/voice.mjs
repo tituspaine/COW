@@ -8,9 +8,12 @@ export function createTransport({
   onPing,
   onNetwork,
   onLeave,
+  onChat = () => {},
   voiceButton,
   voiceStatus,
   relayOnly = false,
+  onPairNetwork,
+  pairTest,
 }) {
   let options = null,
     ws = null,
@@ -31,10 +34,24 @@ export function createTransport({
       return false;
     }
   };
-  const voice = createVoice(voiceButton, voiceStatus, send, relayOnly);
+  const voice = createVoice(voiceButton, voiceStatus, send, relayOnly, pairTest);
+  const chatButton = document.getElementById('chatButton');
+  let chat, chatId;
+  if (chatButton) {
+    chatButton.disabled = true;
+    import('./chat.mjs')
+      .then(({ createChat }) => {
+        chat = createChat(chatButton, send, onChat);
+        if (ready) chat.reset(chatId);
+      })
+      .catch(() => {
+        chatButton.textContent = 'CHAT N/A';
+      });
+  }
   function stop() {
     clearInterval(watchdog);
     clearTimeout(retry);
+    chat?.stop();
     voice.stop();
     voice.clearMutes();
     voiceButton.disabled = true;
@@ -57,6 +74,7 @@ export function createTransport({
     if (!options || ws !== socket) return;
     ws = null;
     ready = false;
+    chat?.stop(true);
     voice.stop('MIC OFF · RECONNECTING');
     voiceButton.disabled = true;
     try {
@@ -93,13 +111,23 @@ export function createTransport({
       }
       if (m.type === 'hello') {
         voiceScope = m.voiceScope;
-        socket.send(JSON.stringify({ type: 'join', name, weapon, resume: token }));
+        socket.send(
+          JSON.stringify({
+            type: 'join',
+            name,
+            weapon,
+            resume: token,
+            pairCheck: onPairNetwork ? true : undefined,
+          }),
+        );
         return;
       }
       if (m.type === 'full') return fail('This match is full. Try another match code.');
       if (m.type === 'welcome') {
         ready = true;
         token = m.resume;
+        chatId = m.id;
+        chat?.reset(chatId);
         voice.reset(m.id, m.voiceScope || voiceScope);
         onWelcome(m);
         return;
@@ -109,9 +137,12 @@ export function createTransport({
         failures = 0;
         lastPacket = performance.now();
         voice.update(m.players);
+        chat?.update(m.players);
         onState(m);
       } else if (m.type === 'probe') send({ type: 'probe', n: m.n });
+      else if (m.type === 'pair-network') onPairNetwork?.(m);
       else if (m.type === 'pong') onPing(Math.max(0, Math.round(performance.now() - m.at)));
+      else if (['chat', 'chat-error', 'world'].includes(m.type)) chat?.message(m);
       else if (['ice', 'signal', 'voice-ended', 'radio'].includes(m.type)) voice.message(m);
     };
     socket.onclose = (e) => {
@@ -154,7 +185,7 @@ export function createTransport({
   return { start, stop, send, setMuted: voice.setMuted, isMuted: voice.isMuted };
 }
 
-function createVoice(button, status, send, relayOnly) {
+function createVoice(button, status, send, relayOnly, pairTest) {
   let id,
     scope,
     roster = [],
@@ -177,7 +208,7 @@ function createVoice(button, status, send, relayOnly) {
     else muted.delete(pid);
     const p = peers.get(pid);
     if (p) {
-      p.audio.muted = !!value;
+      p.audio.muted = !!pairTest || !!value;
       p.blocked = false;
       p.lastAudio = 0;
       if (value) radio?.drop(pid);
@@ -231,6 +262,8 @@ function createVoice(button, status, send, relayOnly) {
       p.pc.oniceconnectionstatechange =
         null;
     p.pc.close();
+    p.testAudio?.close();
+    p.testAudio = null;
     p.audio.srcObject = null;
     p.audio.remove();
   }
@@ -292,7 +325,7 @@ function createVoice(button, status, send, relayOnly) {
       stop();
       return;
     }
-    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+    if ((!pairTest && !navigator.mediaDevices?.getUserMedia) || !window.RTCPeerConnection) {
       message('VOICE UNAVAILABLE HERE');
       return;
     }
@@ -309,16 +342,18 @@ function createVoice(button, status, send, relayOnly) {
             if (p.radioActive && canHear(p.pid)) to.push(p.pid);
           }
           if (to.length) send({ type: 'radio', to, data, seq: ++sequence, at });
-        });
+        }, pairTest);
       } catch {}
     }
     button.textContent = 'CANCEL';
-    message('ALLOW MICROPHONE');
+    message(pairTest ? 'STARTING TEST' : 'ALLOW MICROPHONE');
     try {
-      const media = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-        video: false,
-      });
+      const media = pairTest
+        ? await pairTest.stream()
+        : await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+            video: false,
+          });
       if (gen !== epoch || document.hidden) {
         media.getTracks().forEach((t) => t.stop());
         if (gen === epoch) stop();
@@ -389,12 +424,17 @@ function createVoice(button, status, send, relayOnly) {
     try {
       const stats = await p.pc.getStats();
       if (!current(p) || p.radioActive) return;
-      let packets = 0;
+      let packets = 0,
+        energy = 0;
       stats.forEach((s) => {
-        if (s.type === 'inbound-rtp' && (s.kind || s.mediaType) === 'audio')
+        if (s.type === 'inbound-rtp' && (s.kind || s.mediaType) === 'audio') {
           packets += s.packetsReceived || 0;
+          if (pairTest) energy += s.totalAudioEnergy || 0;
+        }
       });
       if (packets > p.packets) {
+        if (pairTest && (energy > (p.energy || 0) || p.testAudio?.active())) pairTest.received('WebRTC');
+        p.energy = energy;
         p.lastWire = performance.now();
         if (!p.audio.paused && p.audio.currentTime > p.audioTime && !muted.has(p.pid)) {
           p.lastAudio = p.lastWire;
@@ -468,6 +508,8 @@ function createVoice(button, status, send, relayOnly) {
         p.pc.oniceconnectionstatechange =
           null;
       p.pc.close();
+      p.testAudio?.close();
+      p.testAudio = null;
       p.audio.srcObject = null;
       p.audio.remove();
       text();
@@ -511,7 +553,12 @@ function createVoice(button, status, send, relayOnly) {
     }
     const audio = document.createElement('audio');
     audio.autoplay = true;
-    audio.muted = muted.has(pid);
+    audio.muted = !!pairTest || muted.has(pid);
+    if (pairTest) {
+      try {
+        audio.volume = 0;
+      } catch {}
+    }
     audio.playsInline = true;
     audio.hidden = true;
     document.body.append(audio);
@@ -545,6 +592,10 @@ function createVoice(button, status, send, relayOnly) {
     pc.ontrack = (e) => {
       if (!current(p)) return;
       audio.srcObject = e.streams[0] || new MediaStream([e.track]);
+      if (pairTest?.monitor) {
+        p.testAudio?.close();
+        p.testAudio = pairTest.monitor(audio.srcObject);
+      }
       play(p);
     };
     const changed = () => {

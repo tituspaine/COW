@@ -1,6 +1,6 @@
 # COW Mobile
 
-[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.3.0
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.4.0
 
 An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The service worker downloads all three maps and the game shell for offline practice. Allow the first installation to finish before going offline.
 
@@ -10,11 +10,18 @@ The default **Moving front** battle lasts five minutes. Hold the marked area wit
 
 Hit either striped shutter on the sides of the terminal to damage it. Five VELA hits open one permanently for this round. Other players and AI can use the same route. The ferry arrives as the fight reaches the waterfront. The playable objective is on the quay.
 
+Six waterfront buildings have open entrances facing the hall. The teal doors on the opposite side can be broken. Shoot the glass or jump through a window. Walk up the stairs on the west side of each building to reach the upper storey and roof. The two western buildings also have descending stairs to basements. Falling from height costs health. Doors, glass and shutters are shared by all players and reset each round. The ferry and skyline are scenery.
+
 ## Play
 
 - **Multiplayer** joins a public room for the selected arena and rules. Select **New** and **Share** to create an unlisted room link for friends. Anyone with the link or a matching code, map and rules can join. Select **Public** to return. Each room accepts ten human players. Balanced AI fills the remaining starting positions up to three per side, and is labeled separately.
 - **Practice** runs 3 v 3 on-device with three bot skill settings. The practice clock stops from the pause menu. Online rounds continue.
 - **Team engagement** ends at 30 eliminations or four minutes. **Sector control** awards a point per second to the side holding the center alone. The first to 60 points wins, with the higher score deciding a timeout.
+- **Arsenal** rotates your weapon with each elimination. **Tag confirmed** scores by collecting enemy tags, and lets you deny your own team's tags. **Patrol** moves the active sector every 40 seconds. **Precision** locks everyone to the Tern. These four modes plus Team engagement and Sector control play on Harbor Nine and White Meridian.
+- **Sights** saves a separate color and reticle shape for each weapon. **Settings** adjusts ADS sensitivity independently. On touch, Fire automatically aims by default and Hip preserves the wider field of view. Disable automatic aim in Settings for manual ADS.
+- **Career** records completed online matches on this browser only. The result screen lists MVP and top three, with points for objective play. Clearing web data clears this local progression.
+- **Chat** supports Team, Match, Direct and optional World text. Direct messages are routed through the game server. World is an unmoderated opt-in live channel across rooms. Blocks use a browser identity that can be reset. No server chat archive or verified account is provided.
+- **Two-device audio check** at [/voice-pair](https://cow-mobile.tituspainework.workers.dev/voice-pair) compares synthetic signal reception between two clients. Share its link and press Start on each. Both devices must report audio received. The server compares the network providers and public addresses without sharing the values. It does not test microphone permissions or physical audio hardware.
 - **Touch** moves on the left and aims on the right. Push forward to sprint, then tap Low to slide. Low toggles crouching. Tap ADS to use the sights. Hold and drag Fire to track targets while firing. The circular arrow reloads.
 - **Desktop** uses click-to-capture, WASD, Shift, C, Space, R, left and right mouse buttons, Tab and Esc.
 - **Voice** starts off. Tap Mic in a live match to request microphone access. Public voice is for teammates. Code rooms use open room voice. Both parties must opt in. Select Score to mute individual players. Tap Mic again to disconnect. Backgrounding or losing the connection releases microphone capture. Tap to rejoin voice when back. Direct peer connections may disclose IP addresses. Voice is unmoderated and the app does not record calls.
@@ -40,7 +47,7 @@ npm test
 npm run dev
 ```
 
-The build generates public/app.js, public/offline.js and dist/worker.mjs. Browser inputs and the server simulation stay under src/. The test suite exercises gameplay, the offline worker and Miniflare WebSockets. For an authorized live room smoke test with two temporary clients, run
+The build generates public/app.js, public/offline.js, public/pair.js and dist/worker.mjs. Browser inputs and the server simulation stay under src/. The test suite exercises gameplay, the offline worker and Miniflare WebSockets. For an authorized live room smoke test with two temporary clients, run
 
 ```sh
 node scripts/network-smoke.mjs https://cow-mobile.tituspainework.workers.dev --crossing
