@@ -32,3 +32,15 @@ Use UTF-8 meshes with triangular or convex planar faces. Triangulate concave fac
 - Check for baked vehicles, reflections, holes and blocked openings. Replace close-up facades, make collision and navigation meshes, author interiors, pack textures and profile the level before use. Aerial imagery can capture parked objects as part of the street.
 
 Run `python3 test/city-tile.test.py` offline to verify crop area, face winding, adjacent seams, material groups, UVs, normals, source references, negative indices, budget rejection and malformed input.
+
+## Reproduce the Amsterdam comparison
+
+The [3DBAG v20261215 tile 9-430-594](https://data.3dbag.nl/v20261215/tiles/9/430/594/9-430-594-obj.zip) works with this importer. [© 3DBAG by tudelft3d and 3DGI](https://docs.3dbag.nl/en/copyright/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The two models were cropped, triangulated and rebased for comparison. The viewer in the design book also quantizes the coordinates to centimeters and adds illustrative shading. This sample is separate from the playable maps.
+
+Download the archive to a working folder outside the repository. Point the script at that file and a new destination folder. It checks the archive against the published tile index and uses Python's standard library.
+
+```sh
+python3 scripts/compare-city.py /tmp/9-430-594-obj.zip /tmp/cow-amsterdam
+```
+
+The 240 × 240 meter crop contains 191 building objects. The detailed roofs use 37,846 triangles and the simplified model uses 8,507. Both retain the original block pattern. No facade texture coordinates, enterable rooms or interaction states come with this geometry. A city artist must author those and review exterior shell coverage. Apply the linked dataset credit to any distributed derivative.
