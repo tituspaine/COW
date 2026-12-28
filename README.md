@@ -1,8 +1,17 @@
 # COW Mobile
 
-[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.7.0
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.8.0
 
-An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The service worker downloads all three maps and the game shell for offline practice. Allow the first installation to finish before going offline.
+An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The game shell installs first. Each map is saved for offline practice the first time you play it.
+
+## 0.8.0 foundation
+
+- **Quick play** puts strangers in the same match. A full public match opens another one. Private rooms and practice keep every map and mode.
+- **Recoil is a fixed path per weapon.** It moves the camera, and shots go where the sight points. Hip fire, running and jumping still scatter.
+- **Hit zones follow the visible pose**: head, chest, stomach, arms and legs. An aimed shot at the drawn helmet is a headshot.
+- The match runs at 60 ticks a second with 30 updates to players. Others are drawn between snapshots, and the server judges a shot against the moment that was on the shooter's screen, up to 200 ms.
+- Optional tilt aiming on phones and standard controllers. Neither has been tested on physical hardware yet.
+- New picture: smooth edges, contact shading, surface relief, wear, sky reflections, cloth folds and real planting. Performance profile skips the finishing pass.
 
 ## 0.7.0 field equipment and locations
 
@@ -57,7 +66,7 @@ All 22 waterfront buildings across the 125 × 144 metre island have open entranc
 
 ## Architecture
 
-- A Cloudflare Durable Object owns each map, rule and room combination. The 20 Hz simulation validates movement and firing, handles respawn protection, history-limited hit tests, scores and rounds. Active state is in memory. A WebSocket reconnect can recover a seat for 15 seconds using an in-memory token. A server restart can reset a match.
+- A Cloudflare Durable Object owns each map, rule and room combination. The 60 Hz simulation validates movement and firing, handles respawn protection, history-limited hit tests, scores and rounds. Active state is in memory. A WebSocket reconnect can recover a seat for 15 seconds using an in-memory token. A server restart can reset a match.
 - The browser predicts its own movement, reconciles against acknowledged inputs and interpolates other characters. Offline matches run the shared simulation in a Web Worker. Bot routes use the same geometry as collision and visibility.
 - Three.js renders batched arenas, a separate animated first-person rig and skeletal characters. Dynamic resolution and optional low-resolution floor reflections limit GPU work. Textures, ambient sound, spatial effects and fonts are served from the same origin.
 - WebRTC uses an audio-only peer mesh with direct ICE and a Cloudflare TURN fallback. The Worker issues short-lived ICE credentials only to opted-in players in active rooms. If WebRTC cannot establish a call, two opted-in peers can switch to Radio. Radio sends 12 kHz mono µ-law audio in 60 ms frames over the existing TLS-protected match sockets. The game server can access this audio in transit and immediately forwards it only to eligible listeners. Audio is neither logged nor stored by the app. Each path is rate limited. No long-lived relay key belongs in the client. The rate limiter is per location and does not cap the Cloudflare bill.
