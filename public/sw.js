@@ -1,6 +1,6 @@
 // The shell installs up front. Map art is saved the first time a map is played,
 // so the first match never waits for places the player has not visited.
-const cache = 'cow-web-0120-1';
+const cache = 'cow-web-0120-2';
 const assets = [
   '/',
   '/style.css',
@@ -39,7 +39,7 @@ self.addEventListener('activate', (e) =>
       .then(() => self.clients.claim()),
   ),
 );
-const art = /^\/[a-z0-9_-]+\.(webp|glb|bin)$/;
+const art = /^\\/[a-z0-9_-]+\\.(webp|glb|bin)$/;
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;
