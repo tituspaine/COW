@@ -1,46 +1,58 @@
 # COW Mobile
 
-Call of War Mobile — original browser-first 3D combat game. **Web alpha 0.1.2**, not a native Unreal build or a finished AAA production. No Call of Duty assets, maps, character likenesses, audio, or code are used.
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.2.0
 
-Live: https://cow-mobile.tituspainework.workers.dev/
+An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The service worker downloads both maps and the game shell for offline practice. Allow the first installation to finish before going offline.
 
 ## Play
-Open on a WebGL 2-capable browser (Safari on iPhone), accept the mature-content acknowledgement, choose a callsign, arena, game rules, and equipment. Turn the phone landscape. Select **Offline** for bots or **Online** for multiplayer; create and share a room code. Everyone in a room needs the same map and game rules. Public matches have team voice; unlisted rooms have room voice. Microphone use is opt-in. Install to the iOS Home Screen from Safari if desired. Offline play requires a successful first load.
 
-## Implemented
-- Harbor Nine and White Meridian, original procedural 3D worlds; weather, textures, shadows, first-person equipment and animated characters
-- Mobile joysticks, drag-aim, simultaneous aim/fire, crouch, jump, sprint, ADS, reload, desktop input and adjustable graphics
-- Engagement and Sector Control, offline bots in a dedicated Web Worker and online matches, scoring, HUD with teammate minimap, health, respawn, match results
-- A single authoritative 20Hz Durable Object simulation per room/map/rules, client interpolation and local movement prediction; no client scores, ammunition or damage authority
-- Same-room/appropriate team WebRTC signaling, Cloudflare TURN-backed ICE credentials, mic mute, no application-side voice recording
-- Adult acknowledgement, reduced effects, persistence of local preferences, PWA cache
-- Match connection and message caps, input validation and room limits
+- **Multiplayer** joins a public room for the selected arena and rules. Select **New** and **Share** to create an unlisted room link for friends. Anyone with the link or a matching code, map and rules can join. Select **Public** to return. Each room accepts ten human players. Balanced AI fills the remaining starting positions up to three per side, and is labeled separately.
+- **Practice** runs 3 v 3 on-device with three bot skill settings. The practice clock stops from the pause menu. Online rounds continue.
+- **Team engagement** ends at 30 eliminations or four minutes. **Sector control** awards a point per second to the side holding the center alone. The first to 60 points wins, with the higher score deciding a timeout.
+- **Touch** moves on the left and aims on the right. Push forward to sprint, then tap Low to slide. Low toggles crouching. Tap ADS to use the sights. Hold and drag Fire to track targets while firing. The circular arrow reloads.
+- **Desktop** uses click-to-capture, WASD, Shift, C, Space, R, left and right mouse buttons, Tab and Esc.
+- **Voice** starts off. Tap Mic in a live match to request microphone access. Public voice is for teammates. Code rooms use open room voice. Both parties must opt in. Tap again to disconnect. Backgrounding or losing the connection releases microphone capture. Tap to rejoin voice when back. Direct peer connections may disclose IP addresses. Voice is unmoderated and the app does not record calls.
+- **Settings** includes adaptive rendering, performance and fidelity profiles, touch aim slowdown, vertical inversion, sound, reduced effects and frame rate. Pause displays the measured average frame rate, 95th-percentile frame duration, drawing-buffer resolution and online latency when available. Measurements use the most recent 600 foreground frames and stay on-device.
 
-## Development
-Node 24 recommended.
+## Architecture
+
+- A Cloudflare Durable Object owns each map, rule and room combination. The 20 Hz simulation validates movement and firing, handles respawn protection, history-limited hit tests, scores and rounds. Active state is in memory. A WebSocket reconnect can recover a seat for 15 seconds using an in-memory token. A server restart can reset a match.
+- The browser predicts its own movement, reconciles against acknowledged inputs and interpolates other characters. Offline matches run the shared simulation in a Web Worker. Bot routes use the same geometry as collision and visibility.
+- Three.js renders batched arenas, a separate animated first-person rig and skeletal characters. Dynamic resolution and optional low-resolution floor reflections limit GPU work. Textures, ambient sound, spatial effects and fonts are served from the same origin.
+- WebRTC uses an audio-only peer mesh with direct ICE and a Cloudflare TURN fallback. The Worker issues short-lived ICE credentials only to opted-in players in active rooms. No long-lived relay key belongs in the client. The rate limiter is per location and does not cap the Cloudflare bill.
+- Accounts, persistent profiles, competitive matchmaking, a native iOS client and production moderation are outside this build. Physical iPhone graphics, heat, speaker routing and live carrier-to-Wi-Fi calls need hardware validation.
+
+## Development and tests
+
+Node 24 is recommended.
+
 ```sh
 npm ci
 npm run build
 npm test
 npm run dev
 ```
-The build bundles Three.js and client code to `public/app.js` offline simulation to `public/offline.js`, and server code to `dist/worker.mjs`. These are reproducible generated files and not tracked in source.
+
+The build generates public/app.js, public/offline.js and dist/worker.mjs. Browser inputs and the server simulation stay under src/. The test suite exercises gameplay, the offline worker and Miniflare WebSockets. For an authorized live room smoke test with two temporary clients, run
 
 ```sh
-NODE_USE_ENV_PROXY=1 node scripts/network-smoke.mjs https://cow-mobile.tituspainework.workers.dev
+node scripts/network-smoke.mjs https://cow-mobile.tituspainework.workers.dev
 ```
-The network smoke checks a real live room, two WebSocket clients, authoritative movement and ammunition, short-lived relay credentials (types only) and scoped signaling. It does not capture or test microphone media. A physical iPhone/Safari and two separate networks must still validate FPS, heat, touch latency, actual voice media and reconnection.
+
+The optional media test requires Playwright, Chromium and a network with WebRTC access. It uses two synthetic microphones and checks incoming audio energy, reconnection and muting. Run the first command for normal routing or the second to require Cloudflare TURN. The --local-relay option instead needs node-turn 0.0.6 and tests a loopback relay only. The --node-ws option allows the signaling test to use a Node HTTPS proxy.
+
+```sh
+node scripts/voice-smoke.mjs https://cow-mobile.tituspainework.workers.dev
+node scripts/voice-smoke.mjs https://cow-mobile.tituspainework.workers.dev --relay
+```
 
 ## Deployment
-Cloudflare Workers Static Assets + one SQLite-backed Durable Object class, MATCH. Assets served same-origin. Production has dedicated TURN key stored only as Worker secrets `TURN_KEY`, `TURN_TOKEN`. Never commit credentials. Cloudflare Realtime is metered on the account; use only authorized traffic. Join limits are edge-local not global financial caps. Live match state is intentionally ephemeral if a Worker restarts; no persistent login/economy in this alpha.
+
+Cloudflare Workers Static Assets plus the SQLite-backed MatchRoom class and JOIN_LIMIT binding. Supply CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in a secure deployment environment. Store TURN_KEY and TURN_TOKEN only in the deployed Worker's secrets. The deployment script preserves existing secret bindings. Change the cache identifier in public/sw.js on subsequent asset updates.
 
 ```sh
-# Set a scoped API token and the account ID in your secure shell.
 npm run build
 node scripts/deploy.mjs
 ```
 
-## Production roadmap
-This web alpha validates basic game architecture. Native iOS/Android and the Unreal Engine production rendering path, photorealistic original character and animation assets, lag compensation, server fleet and anti-cheat telemetry, persistent identity/stats, large matches, destructible environments, accessibility and moderation, additional original content, and physical-device certification are **not complete**. Do not market as AAA or guarantee App Store acceptance. Target 60 FPS on iPhone 13 and sustained thermal performance; measure on hardware before setting a release claim. The browser build is deliberately separate from the future native engine.
-
-Three.js is MIT licensed, its license is included under `third-party/`. The existing repository Apache-2.0 license is preserved.
+See [asset credits](third-party/ASSETS.md) and the repository license.

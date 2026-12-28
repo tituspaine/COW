@@ -1,123 +1,972 @@
-export const VERSION='0.1.2';
-export const TICK=1/20, LIMIT=41, RADIUS=.39, ROUND=240;
-export const WEAPONS={
-  VELA:{name:'VELA / R4',damage:24,delay:.125,mag:30,reload:2.15,range:78,spread:.022},
-  ARK:{name:'ARK / C9',damage:19,delay:.09,mag:36,reload:1.7,range:55,spread:.033},
-  TERN:{name:'TERN / M7',damage:42,delay:.32,mag:12,reload:2.5,range:95,spread:.012}
+export const VERSION = '0.2.0';
+export const TICK = 1 / 20,
+  LIMIT = 41,
+  RADIUS = 0.39,
+  ROUND = 240;
+export const WEAPONS = {
+  VELA: {
+    name: 'VELA / R4',
+    damage: 29,
+    delay: 0.125,
+    mag: 30,
+    reload: 2.05,
+    range: 78,
+    spread: 0.022,
+    falloff: 28,
+  },
+  ARK: {
+    name: 'ARK / C9',
+    damage: 23,
+    delay: 0.09,
+    mag: 36,
+    reload: 1.65,
+    range: 55,
+    spread: 0.029,
+    falloff: 16,
+  },
+  TERN: {
+    name: 'TERN / M7',
+    damage: 54,
+    delay: 0.31,
+    mag: 12,
+    reload: 2.35,
+    range: 95,
+    spread: 0.014,
+    falloff: 44,
+  },
 };
-export const MAPS={
-  harbor:{name:'Harbor Nine',description:'Rain-washed freight terminal',theme:'rain',blocks:[
-    [-17,-17,12,9,4.6,'warehouse'],[17,18,12,9,5,'warehouse'],[-21,15,9,17,5,'warehouse'],[21,-15,9,18,5,'warehouse'],
-    [-8,-6,3.5,15,3.1,'container'],[9,7,3.5,15,3.1,'container'],[2,-16,13,3.5,3.2,'container'],[-2,16,13,3.5,3.2,'container'],
-    [-27,-2,7,3.3,2.8,'container'],[27,3,7,3.3,2.8,'container'],[-13,3,3,3,1.2,'crate'],[13,-3,3,3,1.2,'crate'],
-    [-4,3,3,3,1.1,'barrier'],[4,-3,3,3,1.1,'barrier'],[-5,-28,11,1.1,2.3,'wall'],[5,28,11,1.1,2.3,'wall'],
-    [-30,-28,5,9,3.5,'container'],[30,28,5,9,3.5,'container']]},
-  meridian:{name:'White Meridian',description:'Mountain communications depot',theme:'snow',blocks:[
-    [-17,-17,12,9,4.8,'warehouse'],[17,18,12,9,4.8,'warehouse'],[-20,17,8,16,4.5,'warehouse'],[20,-17,8,16,4.5,'warehouse'],
-    [-9,-6,3.5,15,2.8,'wall'],[9,7,3.5,15,2.8,'wall'],[0,-16,12,4,3.2,'container'],[0,16,12,4,3.2,'container'],
-    [-29,0,7,4,2.8,'container'],[29,0,7,4,2.8,'container'],[-13,3,3,3,1.3,'crate'],[13,-3,3,3,1.3,'crate'],
-    [-4,3,3,3,1.1,'barrier'],[4,-3,3,3,1.1,'barrier'],[-6,-28,12,1,2,'wall'],[6,28,12,1,2,'wall']]}
+// All visual and simulation geometry uses the same [x,z,width,depth,height,kind] footprints.
+// Opposite approaches are rotated 180 degrees. A covered exit and a longer outer
+// lane on each side make it possible to leave spawn even under pressure.
+export const MAPS = {
+  harbor: {
+    name: 'Harbor Nine',
+    description: 'Rain-washed freight terminal',
+    theme: 'rain',
+    blocks: [
+      [-17, -17, 12, 9, 4.6, 'warehouse'],
+      [17, 17, 12, 9, 4.6, 'warehouse'],
+      [-21, 15, 9, 17, 5, 'warehouse'],
+      [21, -15, 9, 17, 5, 'warehouse'],
+      [-8, -6, 3.5, 15, 3.1, 'container'],
+      [8, 6, 3.5, 15, 3.1, 'container'],
+      [4, -16, 13, 3.5, 3.2, 'container'],
+      [-4, 16, 13, 3.5, 3.2, 'container'],
+      [-27, -2, 7, 3.3, 2.8, 'container'],
+      [27, 2, 7, 3.3, 2.8, 'container'],
+      [-13, 3, 3, 3, 1.2, 'crate'],
+      [13, -3, 3, 3, 1.2, 'crate'],
+      [-4, 3, 3, 3, 1.1, 'barrier'],
+      [4, -3, 3, 3, 1.1, 'barrier'],
+      [-6, -27, 11, 1.1, 2.3, 'wall'],
+      [6, 27, 11, 1.1, 2.3, 'wall'],
+      [-30, -25, 5, 10, 3.5, 'container'],
+      [30, 25, 5, 10, 3.5, 'container'],
+      [-34, 11, 3, 4, 1.6, 'crate'],
+      [34, -11, 3, 4, 1.6, 'crate'],
+      [-15, 28, 6, 1.5, 1.15, 'barrier'],
+      [15, -28, 6, 1.5, 1.15, 'barrier'],
+      [-32, -10, 4, 2, 1.1, 'barrier'],
+      [32, 10, 4, 2, 1.1, 'barrier'],
+      [-3, -10, 2.4, 2.4, 1.3, 'crate'],
+      [3, 10, 2.4, 2.4, 1.3, 'crate'],
+    ],
+  },
+  meridian: {
+    name: 'White Meridian',
+    description: 'Mountain communications depot',
+    theme: 'snow',
+    blocks: [
+      [-17, -17, 15, 10, 5.6, 'warehouse'],
+      [17, 17, 15, 10, 5.6, 'warehouse'],
+      [-25, 9, 9, 15, 4.8, 'warehouse'],
+      [25, -9, 9, 15, 4.8, 'warehouse'],
+      [-13, 2, 3, 14, 3.2, 'wall'],
+      [13, -2, 3, 14, 3.2, 'wall'],
+      [-4, -19, 3.5, 11, 2.8, 'container'],
+      [4, 19, 3.5, 11, 2.8, 'container'],
+      [-32, -8, 10, 4, 2.8, 'container'],
+      [32, 8, 10, 4, 2.8, 'container'],
+      [-19, 24, 10, 4, 3, 'container'],
+      [19, -24, 10, 4, 3, 'container'],
+      [-3.7, -3.8, 5, 1.4, 1.12, 'barrier'],
+      [3.7, 3.8, 5, 1.4, 1.12, 'barrier'],
+      [-7.5, 6, 3, 3, 2.4, 'crate'],
+      [7.5, -6, 3, 3, 2.4, 'crate'],
+      [-2, 10, 7, 1.2, 1.25, 'barrier'],
+      [2, -10, 7, 1.2, 1.25, 'barrier'],
+      [-9.5, 24, 1.4, 9, 2.8, 'wall'],
+      [9.5, -24, 1.4, 9, 2.8, 'wall'],
+      [-32, 23, 4, 3, 1.25, 'crate'],
+      [32, -23, 4, 3, 1.25, 'crate'],
+      [-17, -3, 2.6, 3, 1.2, 'crate'],
+      [17, 3, 2.6, 3, 1.2, 'crate'],
+      [-4, -29, 15, 1.1, 2, 'wall'],
+      [4, 29, 15, 1.1, 2, 'wall'],
+      [-32, -21, 2, 9, 2.8, 'wall'],
+      [32, 21, 2, 9, 2.8, 'wall'],
+    ],
+  },
 };
-export const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
-export const angle=(a)=>Math.atan2(Math.sin(a),Math.cos(a));
-const finite=(x,d=0)=>typeof x==='number'&&Number.isFinite(x)?x:d;
-export function sanitizeInput(v={}){
-  let x=clamp(finite(v.x),-1,1),z=clamp(finite(v.z),-1,1);
-  const l=Math.max(1,Math.hypot(x,z));return {x:x/l,z:z/l,yaw:angle(finite(v.yaw)),pitch:clamp(finite(v.pitch),-1.15,1.15),fire:v.fire===true,aim:v.aim===true,sprint:v.sprint===true,crouch:v.crouch===true,jump:v.jump===true,reload:v.reload===true,seq:Math.floor(clamp(finite(v.seq),0,1e9))};
+export const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+export const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const finite = (x, d = 0) => (typeof x === 'number' && Number.isFinite(x) ? x : d);
+const eye = (p) => 1.63 + (p.y || 0) - (p.crouch ? 0.38 : 0);
+const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const bearing = (a, b) => Math.atan2(a.x - b.x, a.z - b.z);
+const validKey = (obj, key) => typeof key === 'string' && Object.hasOwn(obj, key);
+export function sanitizeInput(v = {}) {
+  if (!v || typeof v !== 'object') v = {};
+  const x = clamp(finite(v.x), -1, 1),
+    z = clamp(finite(v.z), -1, 1),
+    l = Math.max(1, Math.hypot(x, z));
+  return {
+    x: x / l,
+    z: z / l,
+    yaw: angle(finite(v.yaw)),
+    pitch: clamp(finite(v.pitch), -1.15, 1.15),
+    fire: v.fire === true,
+    aim: v.aim === true,
+    sprint: v.sprint === true,
+    crouch: v.crouch === true,
+    jump: v.jump === true,
+    reload: v.reload === true,
+    seq: Math.floor(clamp(finite(v.seq), 0, 1e9)),
+  };
 }
-export function blocked(x,z,map,r=RADIUS){
-  if(Math.abs(x)>LIMIT-r||Math.abs(z)>LIMIT-r)return true;
-  return map.blocks.some(([bx,bz,w,d])=>Math.abs(x-bx)<w/2+r&&Math.abs(z-bz)<d/2+r);
+export function blocked(x, z, map, r = RADIUS) {
+  if (Math.abs(x) > LIMIT - r || Math.abs(z) > LIMIT - r) return true;
+  for (const b of map.blocks)
+    if (Math.abs(x - b[0]) < b[2] * 0.5 + r - 1e-7 && Math.abs(z - b[1]) < b[3] * 0.5 + r - 1e-7) return true;
+  return false;
 }
-export function move(p,input,map,dt){
- const speed=input.crouch?2.2:input.aim?2.65:input.sprint?6.3:4.25;
- let dx=(input.x*Math.cos(input.yaw)-input.z*Math.sin(input.yaw))*speed*dt,
- dz=(-input.x*Math.sin(input.yaw)-input.z*Math.cos(input.yaw))*speed*dt;
- if(!blocked(p.x+dx,p.z,map))p.x+=dx;
- if(!blocked(p.x,p.z+dz,map))p.z+=dz;
- p.yaw=input.yaw;p.pitch=input.pitch;
- p.y=p.y||0;p.vy=p.vy||0;
- if(input.jump&&!p.jumpHeld&&p.y<=.001&&!input.crouch)p.vy=4.05;
- p.jumpHeld=input.jump;
- if(p.y>0||p.vy>0){p.vy-=9.8*dt;p.y+=p.vy*dt;if(p.y<=0){p.y=0;p.vy=0}}p.crouch=input.crouch;p.aim=input.aim;p.sprint=input.sprint;
+// Clip motion to the actual contact plane on a blocked axis. Dropping a whole
+// input step would leave the server farther from the wall than a 120 Hz client.
+function clipAxis(x, z, delta, map, axis) {
+  const origin = axis ? z : x,
+    other = axis ? x : z,
+    sign = Math.sign(delta);
+  let end = clamp(origin + delta, -LIMIT + RADIUS, LIMIT - RADIUS);
+  for (const b of map.blocks) {
+    if (Math.abs(other - b[1 - axis]) >= b[3 - axis] * 0.5 + RADIUS - 1e-7) continue;
+    const plane = b[axis] - sign * (b[2 + axis] * 0.5 + RADIUS);
+    if (sign * (plane - origin) >= -1e-7 && sign * (end - plane) > 0) end = plane;
+  }
+  return end;
 }
-function rayBox(x,z,dx,dz,b){
- let [bx,bz,w,d]=b;let t0=0,t1=1e9;
- for(const [o,v,min,max] of [[x,dx,bx-w/2,bx+w/2],[z,dz,bz-d/2,bz+d/2]]){
-  if(Math.abs(v)<1e-8){if(o<min||o>max)return Infinity;continue}
-  let a=(min-o)/v,c=(max-o)/v;if(a>c)[a,c]=[c,a];t0=Math.max(t0,a);t1=Math.min(t1,c);if(t1<t0)return Infinity;
- }
- return t0;
+// Exact integral of the velocity response with constant controls over a frame.
+// The 20 Hz authority and a 60/120 Hz local preview cover the same distance.
+export function move(p, input, map, dt) {
+  dt = clamp(finite(dt), 0, 0.15);
+  let vx = p.vx || 0,
+    vz = p.vz || 0;
+  p.y = p.y || 0;
+  p.vy = p.vy || 0;
+  p.slideLock = Math.max(0, (p.slideLock || 0) - dt);
+  p.slide = Math.max(0, (p.slide || 0) - dt);
+  if (input.crouch && !p.crouch && p.sprint && !p.slideLock && !p.y && Math.hypot(vx, vz) > 5) {
+    p.slide = 0.56;
+    p.slideLock = 1.35;
+  }
+  if (input.jump && !p.jumpHeld && !p.y && !input.crouch) {
+    p.vy = 4.25;
+    p.slide = 0;
+  }
+  p.jumpHeld = input.jump;
+  p.crouch = input.crouch || p.slide > 0;
+  p.aim = input.aim;
+  p.sprint = !!(
+    input.sprint &&
+    input.z > 0.34 &&
+    !input.aim &&
+    !p.crouch &&
+    !input.fire &&
+    !input.reload &&
+    !p.reloading
+  );
+  const speed = p.crouch ? 2.45 : p.aim ? 2.95 : p.sprint ? 6.65 : 4.55;
+  const sin = Math.sin(input.yaw),
+    cos = Math.cos(input.yaw);
+  const ex = p.slide ? 0 : (input.x * cos - input.z * sin) * speed,
+    ez = p.slide ? 0 : (-input.x * sin - input.z * cos) * speed;
+  const k = p.slide ? 1.45 : p.y > 0 ? 5 : ex || ez ? 19 : 28;
+  const factor = (1 - Math.exp(-k * dt)) / k;
+  const dx = ex * dt + (vx - ex) * factor,
+    dz = ez * dt + (vz - ez) * factor;
+  vx += (ex - vx) * k * factor;
+  vz += (ez - vz) * k * factor;
+  if (!blocked(p.x + dx, p.z, map)) p.x += dx;
+  else {
+    p.x = clipAxis(p.x, p.z, dx, map, 0);
+    vx = 0;
+  }
+  if (!blocked(p.x, p.z + dz, map)) p.z += dz;
+  else {
+    p.z = clipAxis(p.x, p.z, dz, map, 1);
+    vz = 0;
+  }
+  p.vx = Math.abs(vx) > 0.001 ? vx : 0;
+  p.vz = Math.abs(vz) > 0.001 ? vz : 0;
+  p.yaw = input.yaw;
+  p.pitch = input.pitch;
+  if (p.y > 0 || p.vy > 0) {
+    p.y += p.vy * dt - 5.85 * dt * dt;
+    p.vy -= 11.7 * dt;
+    if (p.y <= 0) {
+      p.y = 0;
+      p.vy = 0;
+    }
+  }
 }
-export function wallDistance(x,z,dx,dz,map){return Math.min(...map.blocks.map(b=>rayBox(x,z,dx,dz,b)),95)}
-export function lineOfSight(a,b,map){let dx=b.x-a.x,dz=b.z-a.z,l=Math.hypot(dx,dz);return l>0&&wallDistance(a.x,a.z,dx/l,dz/l,map)>l-.25}
-const spawns=[[[ -25,32],[-12,32],[0,34],[12,32],[28,32]],[[25,-32],[12,-32],[0,-34],[-12,-32],[-28,-32]]];
-export function createMatch(mapName='harbor',mode='team',bots=4,rule='engagement'){
- return {mapName:MAPS[mapName]?mapName:'harbor',mode,rule:rule==='control'?'control':'engagement',zone:{owner:-1,contested:false},botCount:bots,players:new Map(),time:ROUND,score:[0,0],events:[],round:1,tick:0,finished:0};
+// Slab intersection. A finite height is important: a window over a waist-high
+// barrier must be visible to a standing operator, but a shot into its face stops.
+function rayBox(x, z, dx, dz, b, r = 0, y = 0, slope = 0) {
+  const ox = b[0] - x,
+    oz = b[1] - z,
+    w = b[2] * 0.5 + r,
+    d = b[3] * 0.5 + r;
+  let near = 0,
+    far = Infinity;
+  if (Math.abs(dx) < 1e-8) {
+    if (Math.abs(ox) > w) return Infinity;
+  } else {
+    let a = (ox - w) / dx,
+      c = (ox + w) / dx;
+    near = Math.max(near, Math.min(a, c));
+    far = Math.max(a, c);
+  }
+  if (Math.abs(dz) < 1e-8) {
+    if (Math.abs(oz) > d) return Infinity;
+  } else {
+    let a = (oz - d) / dz,
+      c = (oz + d) / dz;
+    near = Math.max(near, Math.min(a, c));
+    far = Math.min(far, Math.max(a, c));
+  }
+  if (far < near) return Infinity;
+  if (y + slope * near > b[4]) {
+    if (slope >= 0) return Infinity;
+    near = (b[4] - y) / slope;
+    if (near > far) return Infinity;
+  }
+  return near;
 }
-export function addPlayer(m,id,name,weapon='VELA',bot=false){
- const team=m.mode==='solo'? (bot?1:0):[...m.players.values()].filter(p=>p.team===0).length<=[...m.players.values()].filter(p=>p.team===1).length?0:1;
- const p={id,name:String(name).slice(0,18),team,weapon:WEAPONS[weapon]?weapon:'VELA',bot,kills:0,deaths:0,voice:false,input:sanitizeInput(),seq:0,lastInput:0,ai:Math.random(),wander:Math.random()*Math.PI*2,think:0};
- m.players.set(id,p);respawn(m,p);return p;
+export function wallDistance(x, z, dx, dz, map) {
+  let n = 95;
+  for (const b of map.blocks) n = Math.min(n, rayBox(x, z, dx, dz, b));
+  return n;
 }
-function respawn(m,p){
- const map=MAPS[m.mapName];let best=spawns[p.team][0],score=-1;
- for(const s of spawns[p.team]){const distances=[...m.players.values()].filter(q=>q.id!==p.id&&q.hp>0).map(q=>Math.hypot(q.x-s[0],q.z-s[1]));let n=Math.min(100,...distances)+Math.random()*2;if(n>score&&!blocked(...s,map)){score=n;best=s}}
- Object.assign(p,{x:best[0],z:best[1],yaw:p.team?Math.PI:0,pitch:0,y:0,vy:0,jumpHeld:false,hp:100,ammo:WEAPONS[p.weapon].mag,cooldown:.4,reloading:0,dead:0,protect:1.5,crouch:false,aim:false,sprint:false,input:sanitizeInput({yaw:p.team?Math.PI:0}),lastInput:m.tick});
+function boundary(x, z, dx, dz) {
+  return Math.min(
+    dx === 0 ? Infinity : (Math.sign(dx) * 41.75 - x) / dx,
+    dz === 0 ? Infinity : (Math.sign(dz) * 41.75 - z) / dz,
+  );
 }
-export function syncBots(m){
- const humans=[...m.players.values()].filter(p=>!p.bot).length;
- const desired=m.mode==='solo'?m.botCount:Math.max(0,m.botCount-humans+1);
- let bots=[...m.players.values()].filter(p=>p.bot);
- while(bots.length>desired){m.players.delete(bots.pop().id)}
- const names=['Kestrel','Morrow','Vale','Rook','Mica','Aster','Lynx','Voss'];
- while(bots.length<desired){let id='b'+Array.from({length:8},()=>Math.random().toString(36)[2]).join('');bots.push(addPlayer(m,id,names[bots.length%names.length],['VELA','ARK','TERN'][bots.length%3],true))}
+export function sightDistance(x, y, z, dx, slope, dz, map, max = 100) {
+  const edge = boundary(x, z, dx, dz);
+  let n = Math.min(max, slope < 0 ? -y / slope : Infinity, y + slope * edge <= 2.5 ? edge : Infinity);
+  for (const b of map.blocks) n = Math.min(n, rayBox(x, z, dx, dz, b, 0, y, slope));
+  return n;
 }
-function botInput(m,p,map,dt){
- const foes=[...m.players.values()].filter(q=>q.team!==p.team&&q.hp>0);
- let target=foes.sort((a,b)=>Math.hypot(a.x-p.x,a.z-p.z)-Math.hypot(b.x-p.x,b.z-p.z))[0];
- if(!target)return sanitizeInput({yaw:p.yaw});
- let dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz),wanted=Math.atan2(-dx,-dz);
- const visible=d<36&&lineOfSight(p,target,map);
- const error=visible?Math.sin(m.tick*.065+p.ai*11)*(.085+p.ai*.06):0;
- p.think-=dt;if(p.think<=0){p.think=.4+p.ai*.7;if(!visible){p.wander=wanted+(Math.random()-.5)*1.8}else{p.wander=wanted}}
- if(m.rule==='control'&&!visible&&Math.hypot(p.x,p.z)>5){p.wander=Math.atan2(p.x,p.z);}
- let desired=visible?wanted+error:p.wander;
- if(!visible&&blocked(p.x-Math.sin(desired)*1.1,p.z-Math.cos(desired)*1.1,map))desired=p.yaw+(p.ai>.5?1:-1)*1.4;
- const yaw=angle(p.yaw+clamp(angle(desired-p.yaw),-dt*1.75,dt*1.75));
- const fire=visible&&d<30&&Math.abs(angle(wanted-yaw))<.13&&Math.sin(m.tick*.12+p.ai*9)>.1;
- return sanitizeInput({yaw,z:visible&&d<12?-.1:1,x:visible?Math.sin(m.tick*.037+p.ai*5)*.45:0,aim:visible,fire,reload:p.ammo===0});
+export function lineOfSight(a, b, map) {
+  const d = dist(a, b),
+    h = eye(a);
+  return (
+    d > 0.001 &&
+    sightDistance(a.x, h, a.z, (b.x - a.x) / d, (eye(b) - 0.12 - h) / d, (b.z - a.z) / d, map, d) >= d - 0.001
+  );
 }
-function shoot(m,p,map){
- const w=WEAPONS[p.weapon];p.ammo--;p.cooldown=w.delay;
- let yaw=p.yaw+(Math.random()-.5)*w.spread*(p.aim?.6:2),dx=-Math.sin(yaw),dz=-Math.cos(yaw),max=Math.min(w.range,wallDistance(p.x,p.z,dx,dz,map));
- let victim=null,nearest=max;
- for(const q of m.players.values()){
-  if(q.id===p.id||q.team===p.team||q.hp<=0||q.protect>0)continue;
-  let x=q.x-p.x,z=q.z-p.z,t=x*dx+z*dz,perp=Math.abs(x*dz-z*dx);if(t<0||t>nearest||perp>.60)continue;
-  const height=1.58+(p.y||0)-(p.crouch?.35:0)+Math.tan(p.pitch)*t-(q.y||0);
-  if(height<.15||height>(q.crouch?1.35:2.0))continue;
-  nearest=t;victim=q;
- }
- const e={type:'shot',id:p.id,x:p.x,z:p.z,yaw,pitch:p.pitch,distance:nearest,hit:victim?.id||null};m.events.push(e);
- if(victim){let damage=w.damage*(p.bot?.70:1)*(nearest>35?.8:1);victim.hp=Math.max(0,victim.hp-damage);
-  if(victim.hp===0){victim.dead=3.5;victim.deaths++;p.kills++;if(m.rule==='engagement')m.score[p.team]++;m.events.push({type:'kill',id:p.id,target:victim.id,by:p.name,name:victim.name,team:p.team})}}
+const SPAWNS = [
+  [-24, 32],
+  [-13, 34],
+  [-2, 34],
+  [13, 33],
+  [24, 32],
+  [-32, 36],
+  [33, 37],
+];
+const DIFFICULTY = {
+  rookie: { reaction: 0.64, scatter: 1.42, damage: 0.54 },
+  regular: { reaction: 0.41, scatter: 1, damage: 0.68 },
+  veteran: { reaction: 0.23, scatter: 0.65, damage: 0.84 },
+};
+export function createMatch(
+  mapName = 'harbor',
+  mode = 'team',
+  bots = 4,
+  rule = 'engagement',
+  difficulty = 'regular',
+) {
+  return {
+    mapName: validKey(MAPS, mapName) ? mapName : 'harbor',
+    mode,
+    rule: rule === 'control' ? 'control' : 'engagement',
+    difficulty: validKey(DIFFICULTY, difficulty) ? difficulty : 'regular',
+    zone: { owner: -1, contested: false },
+    botCount: clamp(Math.floor(finite(bots)), 0, 9),
+    players: new Map(),
+    time: ROUND,
+    score: [0, 0],
+    events: [],
+    round: 1,
+    tick: 0,
+    finished: 0,
+    botSerial: 0,
+    zoneClock: 0,
+  };
 }
-export function advance(m,dt=TICK){
- const map=MAPS[m.mapName];m.tick++;m.events=[];
- if(m.finished>0){m.finished-=dt;if(m.finished<=0){m.round++;m.time=ROUND;m.score=[0,0];for(const p of m.players.values()){p.kills=0;p.deaths=0;respawn(m,p)}}return}
- m.time=Math.max(0,m.time-dt);
- if(m.time===0||Math.max(...m.score)>=(m.rule==='control'?60:30)){m.finished=8;m.events.push({type:'finish',winner:m.score[0]===m.score[1]?-1:m.score[0]>m.score[1]?0:1});return}
- if(m.rule==='control'&&m.tick%20===0){let held=[0,0];for(let p of m.players.values())if(p.hp>0&&Math.hypot(p.x,p.z)<5.5)held[p.team]++;m.zone.contested=held[0]>0&&held[1]>0;m.zone.owner=m.zone.contested||!held.some(Boolean)?-1:held[0]>0?0:1;if(m.zone.owner>=0)m.score[m.zone.owner]++}
- for(const p of m.players.values()){
-  if(p.hp<=0){p.dead-=dt;if(p.dead<=0)respawn(m,p);continue}
-  p.protect=Math.max(0,p.protect-dt);p.cooldown=Math.max(0,p.cooldown-dt);
-  if(p.reloading>0){p.reloading-=dt;if(p.reloading<=0){p.reloading=0;p.ammo=WEAPONS[p.weapon].mag}}
-  let i=p.bot?botInput(m,p,map,dt):m.tick-p.lastInput>10?sanitizeInput({yaw:p.yaw,pitch:p.pitch}):p.input;
-  move(p,i,map,dt);
-  if((i.reload||p.ammo===0)&&p.ammo<WEAPONS[p.weapon].mag&&!p.reloading)p.reloading=WEAPONS[p.weapon].reload;
-  if(i.fire&&p.ammo>0&&p.cooldown===0&&p.reloading===0){shoot(m,p,map)}
- }
+function teams(m, bots = true) {
+  const counts = [0, 0];
+  for (const q of m.players.values()) if (bots || !q.bot) counts[q.team]++;
+  return counts;
 }
-export function applyInput(m,p,v){let i=sanitizeInput(v);if(i.seq<=p.seq)return false;p.seq=i.seq;p.input=i;p.lastInput=m.tick;return true}
-export function snapshot(m){return {type:'state',tick:m.tick,time:m.time,score:m.score,zone:m.zone,rule:m.rule,round:m.round,finished:m.finished,events:m.events,players:[...m.players.values()].map(({id,name,x,z,y,vy,yaw,pitch,hp,ammo,kills,deaths,team,bot,dead,protect,reloading,crouch,aim,sprint,voice,weapon,seq})=>({id,name,x,z,y,vy,yaw,pitch,hp,ammo,kills,deaths,team,bot,dead,protect,reloading,crouch,aim,sprint,voice,weapon,seq}))}}
+export function addPlayer(m, id, name, weapon = 'VELA', bot = false, preferredTeam) {
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(id) || m.players.has(id))
+    throw new Error('Invalid player ID');
+  const counts = teams(m, bot);
+  const team =
+    m.mode === 'solo'
+      ? +bot
+      : preferredTeam === 0 || preferredTeam === 1
+        ? preferredTeam
+        : +(counts[0] > counts[1]);
+  const p = {
+    id,
+    name: String(name).slice(0, 18),
+    team,
+    weapon: validKey(WEAPONS, weapon) ? weapon : 'VELA',
+    bot,
+    kills: 0,
+    deaths: 0,
+    voice: false,
+    seq: 0,
+    lastInput: 0,
+    ai: Math.random(),
+    life: 0,
+    role: m.botSerial % 3,
+  };
+  m.players.set(id, p);
+  respawn(m, p);
+  return p;
+}
+function respawn(m, p) {
+  const map = MAPS[m.mapName],
+    side = p.team ? -1 : 1;
+  let best = -Infinity,
+    x = 0,
+    z = 36 * side;
+  for (const s of SPAWNS) {
+    const pos = { x: s[0] * side, z: s[1] * side };
+    if (blocked(pos.x, pos.z, map)) continue;
+    let enemy = 65,
+      ally = 9,
+      threat = 0;
+    for (const q of m.players.values()) {
+      if (p.id === q.id || !(q.hp > 0)) continue;
+      const d = dist(pos, q);
+      if (q.team === p.team) ally = Math.min(ally, d);
+      else {
+        enemy = Math.min(enemy, d);
+        if (d < 39 && lineOfSight(q, pos, map)) threat += 42 - d;
+      }
+    }
+    const score = Math.min(enemy, 25) + ally * 1.6 - threat - Math.abs(pos.x) * 0.14 + Math.random() * 2;
+    if (score > best) {
+      best = score;
+      x = pos.x;
+      z = pos.z;
+    }
+  }
+  const yaw = Math.atan2(x * 0.55, z);
+  Object.assign(p, {
+    x,
+    z,
+    yaw,
+    pitch: 0,
+    y: 0,
+    vy: 0,
+    vx: 0,
+    vz: 0,
+    slide: 0,
+    slideLock: 0,
+    jumpHeld: false,
+    hp: 100,
+    ammo: WEAPONS[p.weapon].mag,
+    cooldown: 0.14,
+    reloading: 0,
+    recoil: 0,
+    firing: 0,
+    dead: 0,
+    protect: 1.5,
+    crouch: false,
+    aim: false,
+    sprint: false,
+    input: sanitizeInput({ yaw }),
+    lastInput: m.tick,
+    regen: 0,
+    life: p.life + 1,
+    history: [],
+    lastShot: -1000,
+    intent: null,
+  });
+  if (p.bot)
+    p.mind = {
+      scan: 0,
+      target: null,
+      react: 0,
+      remember: 0,
+      burst: 0,
+      rest: 0,
+      stuck: 0,
+      route: [],
+      routeAt: 0,
+      waypoint: null,
+      search: 0,
+      lane: (p.role + p.life) % 3,
+      phase: Math.random() * 6.28,
+    };
+}
+// Keep human squads balanced independently of the substitutes. Replace a bot
+// on the joining player's team instead of removing whichever bot joined last.
+export function syncBots(m) {
+  const human = teams(m, false),
+    total = teams(m),
+    people = human[0] + human[1];
+  const size = m.botCount ? Math.min(10, Math.max(people, m.botCount + 1, 2 * Math.max(...human))) : people;
+  const target =
+    m.mode === 'solo' ? [human[0], m.botCount] : [clamp(Math.ceil(size / 2), human[0], size - human[1]), 0];
+  if (m.mode !== 'solo') target[1] = size - target[0];
+  for (const q of m.players.values())
+    if (q.bot && total[q.team] > target[q.team]) {
+      m.players.delete(q.id);
+      total[q.team]--;
+    }
+  const names = ['Kestrel', 'Morrow', 'Vale', 'Rook', 'Mica', 'Aster', 'Lynx', 'Voss', 'Gale'];
+  for (let side = 0; side <= 1; side++)
+    while (total[side] < target[side]) {
+      const n = m.botSerial++,
+        id = 'bot-' + n;
+      if (m.players.has(id)) continue;
+      const name = names.find(
+        (_, i) => !Array.from(m.players.values()).some((p) => p.bot && p.name === names[i]),
+      );
+      addPlayer(m, id, name || 'Echo', ['VELA', 'ARK', 'TERN'][n % 3], true, side);
+      total[side]++;
+    }
+}
+// Each map shares a sparse visibility graph of walkable obstacle corners.
+// The moving endpoints are connected only when a direct route is blocked.
+const navigation = new WeakMap();
+function clearRoute(a, b, map) {
+  const dx = b.x - a.x,
+    dz = b.z - a.z;
+  for (const block of map.blocks) if (rayBox(a.x, a.z, dx, dz, block, RADIUS - 1e-6) < 1) return false;
+  return true;
+}
+function corners(map) {
+  if (navigation.has(map)) return navigation.get(map);
+  const nodes = [];
+  for (const [x, z, w, d] of map.blocks)
+    for (const i of [-1, 1])
+      for (const j of [-1, 1]) {
+        const pt = { x: x + (w * 0.5 + 0.91) * i, z: z + (d * 0.5 + 0.91) * j, links: [] };
+        if (!blocked(pt.x, pt.z, map, 0.62)) nodes.push(pt);
+      }
+  for (let i = 0; i < nodes.length; i++)
+    for (let j = i + 1; j < nodes.length; j++) {
+      const a = nodes[i],
+        b = nodes[j];
+      if (!clearRoute(a, b, map)) continue;
+      const d = dist(a, b);
+      a.links.push([j, d]);
+      b.links.push([i, d]);
+    }
+  navigation.set(map, nodes);
+  return nodes;
+}
+export function routeTo(start, goal, map) {
+  if (blocked(goal.x, goal.z, map)) return [];
+  if (clearRoute(start, goal, map)) return [goal];
+  const nodes = corners(map),
+    n = nodes.length;
+  const cost = new Float32Array(n).fill(Infinity),
+    prev = new Int16Array(n).fill(-1);
+  const priority = new Float32Array(n).fill(Infinity),
+    closed = new Uint8Array(n);
+  for (let i = 0; i < n; i++)
+    if (clearRoute(start, nodes[i], map)) {
+      cost[i] = dist(start, nodes[i]);
+      priority[i] = cost[i] + dist(nodes[i], goal);
+    }
+  for (let pass = 0; pass < n; pass++) {
+    let i = -1,
+      best = Infinity;
+    for (let j = 0; j < n; j++)
+      if (priority[j] < best) {
+        i = j;
+        best = priority[j];
+      }
+    if (i === -1) break;
+    const node = nodes[i];
+    if (clearRoute(node, goal, map)) {
+      const path = [goal];
+      for (let j = i; j >= 0; j = prev[j]) path.push(nodes[j]);
+      return path.reverse();
+    }
+    priority[i] = Infinity;
+    closed[i] = 1;
+    for (const [j, length] of node.links) {
+      if (closed[j]) continue;
+      const tentative = cost[i] + length;
+      if (tentative < cost[j]) {
+        cost[j] = tentative;
+        prev[j] = i;
+        priority[j] = tentative + dist(nodes[j], goal);
+      }
+    }
+  }
+  return [];
+}
+function patrol(m, p, brain, map) {
+  const side = p.team ? -1 : 1;
+  if (m.rule === 'control') {
+    const a = brain.phase + brain.search * 0.79;
+    return { x: Math.cos(a) * 2.05, z: Math.sin(a) * 2.05 };
+  }
+  const lane = brain.lane - 1;
+  const path =
+    m.mapName === 'harbor'
+      ? [
+          [lane * 13.5, 9],
+          [lane * 17, -4],
+          [lane * 12, -9],
+          [-lane * 12, -25],
+          [0, -22],
+          [-lane * 12, 0],
+        ]
+      : [
+          [lane * 16, 8],
+          [lane * 10, -4],
+          [lane * 8, -14],
+          [lane * 7, -26],
+          [0, -18],
+          [-lane * 17, 0],
+        ];
+  for (let i = 0; i < path.length; i++) {
+    const [x, z] = path[brain.search % path.length];
+    if (!blocked(x, z, map, 0.75)) return { x: side * x, z: side * z };
+    brain.search++;
+  }
+  return { x: 0, z: 0 };
+}
+function scan(m, p, brain, map, level) {
+  let best = null,
+    bestScore = Infinity,
+    heard;
+  for (const q of m.players.values()) {
+    if (q.team === p.team || q.hp <= 0 || q.protect > 0 || q.disconnected) continue;
+    const d = dist(p, q);
+    if (d > 44) continue;
+    const audible = m.tick - q.lastShot < 20 && d < 25;
+    if (audible) heard = { x: q.x, z: q.z };
+    if (d > 8 && !audible && Math.abs(angle(bearing(p, q) - p.yaw)) > 1.35) continue;
+    if (!lineOfSight(p, q, map)) continue;
+    const score = d - (q.id === brain.target ? 7 : 0);
+    if (score < bestScore) {
+      best = q;
+      bestScore = score;
+    }
+  }
+  if (best) {
+    if (brain.target !== best.id) {
+      brain.react = level.reaction + p.ai * 0.17;
+      brain.burst = 0;
+      brain.rest = 0;
+    }
+    brain.target = best.id;
+    brain.remember = 2.7;
+    brain.lastSeen = { x: best.x, z: best.z };
+  } else {
+    brain.target = null;
+    if (heard) {
+      brain.lastSeen = heard;
+      brain.remember = 1.5;
+    }
+  }
+}
+function botInput(m, p, map, dt) {
+  const brain = p.mind,
+    level = DIFFICULTY[m.difficulty];
+  brain.scan -= dt;
+  brain.react -= dt;
+  brain.remember -= dt;
+  brain.routeAt -= dt;
+  brain.rest -= dt;
+  if (brain.scan <= 0) {
+    brain.scan = 0.12 + p.ai * 0.05;
+    scan(m, p, brain, map, level);
+  }
+  const target = m.players.get(brain.target);
+  const t = m.tick * TICK + brain.phase;
+  if (target && target.hp > 0 && !target.protect && !target.disconnected && lineOfSight(p, target, map)) {
+    const d = dist(p, target),
+      error = (0.25 + 0.018 * d) * level.scatter * (0.81 + p.ai * 0.33);
+    const offset = 0.84 * Math.sin(t * 3.7) + 0.55 * Math.cos(t * 5.6 + 1);
+    const wanted = bearing(p, target),
+      aim = wanted + Math.atan2(error * offset, Math.max(1, d));
+    const pitch = Math.atan2(eye(target) - 0.36 - eye(p) + error * 0.5 * Math.sin(t * 4.6), d);
+    const yaw = angle(p.yaw + clamp(angle(aim - p.yaw), -dt * 3.65, dt * 3.65));
+    if (brain.burst <= 0 && brain.rest <= 0) {
+      brain.burst = 0.27 + p.ai * 0.31;
+      brain.rest = brain.burst + 0.28 + Math.random() * 0.39;
+    }
+    const fire = brain.react <= 0 && brain.burst > 0 && Math.abs(angle(wanted - yaw)) < 0.12 && d < 39;
+    if (brain.react <= 0) brain.burst -= dt;
+    const strafe = Math.sin(t * 1.95) * 0.66;
+    const z = d > 17 ? 0.75 : d < 5 ? -0.6 : 0.08;
+    return sanitizeInput({
+      yaw,
+      pitch: p.pitch + clamp(pitch - p.pitch, -dt * 1.75, dt * 1.75),
+      fire,
+      aim: d > 7,
+      x: strafe,
+      z,
+      crouch: p.reloading > 0 && d > 8,
+      reload: !p.ammo,
+    });
+  }
+  const hunt = brain.remember > 0 && brain.lastSeen;
+  const goal = hunt || brain.waypoint || (brain.waypoint = patrol(m, p, brain, map));
+  const close = dist(p, goal) < 1;
+  if (close) {
+    if (hunt) brain.remember = 0;
+    else if (m.rule === 'control')
+      return sanitizeInput({ yaw: angle(p.yaw + dt * 0.8), reload: p.ammo < WEAPONS[p.weapon].mag * 0.6 });
+    else {
+      brain.search++;
+      brain.waypoint = null;
+    }
+    brain.routeAt = 0;
+  }
+  if (!brain.route.length || brain.routeAt <= 0 || brain.routeGoal !== goal) {
+    brain.route = routeTo(p, goal, map);
+    brain.routeAt = 1.45;
+    brain.routeGoal = goal;
+    if (!brain.route.length) {
+      brain.search++;
+      brain.waypoint = null;
+      brain.remember = 0;
+    }
+  }
+  while (brain.route.length > 1 && dist(p, brain.route[0]) < 0.49) brain.route.shift();
+  const aim = brain.route[0] || goal,
+    wanted = bearing(p, aim);
+  const yaw = angle(p.yaw + clamp(angle(wanted - p.yaw), -dt * 4.3, dt * 4.3));
+  // Move relative to the camera so a hard turn doesn't send the bot into a wall.
+  const offset = angle(yaw - wanted);
+  return sanitizeInput({
+    yaw,
+    pitch: p.pitch * 0.77,
+    x: Math.sin(offset),
+    z: Math.cos(offset),
+    sprint: dist(p, aim) > 3.8 && !hunt,
+    reload: p.ammo < WEAPONS[p.weapon].mag * 0.38,
+  });
+}
+// Only server-measured RTT may enlarge the interpolation allowance. Keep
+// history local to one life, and never rewind a replacement or a shield.
+function positionAt(q, rewind) {
+  const n = q.history.length;
+  if (!rewind || !n) return q;
+  const f = clamp(n - rewind, 0, n),
+    i = Math.floor(f),
+    a = q.history[i] || q,
+    b = q.history[i + 1] || q,
+    t = f - i;
+  if (t < 0.001) return a;
+  return {
+    x: a.x + (b.x - a.x) * t,
+    z: a.z + (b.z - a.z) * t,
+    y: a.y + (b.y - a.y) * t,
+    crouch: t < 0.5 ? a.crouch : b.crouch,
+  };
+}
+// Intersect the ray with three vertical body regions. The first entry into
+// the silhouette wins, even when an edge of cover is in front of its center.
+const regions = [
+  [1.56, 1.87, 0.18],
+  [0.79, 1.56, 0.33],
+  [0.05, 0.79, 0.245],
+];
+function bodyHit(p, q, dx, dz, y, slope, max) {
+  const ox = q.x - p.x,
+    oz = q.z - p.z,
+    t = ox * dx + oz * dz,
+    side = ox * dz - oz * dx;
+  if (Math.abs(side) > 0.33 || t < 0 || t > max + 0.33) return null;
+  const height = q.y || 0,
+    crouch = q.crouch ? 0.38 : 0;
+  let hit = null;
+  for (let i = 0; i < regions.length; i++) {
+    const [lo, hi, r] = regions[i];
+    if (Math.abs(side) > r) continue;
+    const w = Math.sqrt(Math.max(0, r * r - side * side));
+    let near = Math.max(0, t - w),
+      far = Math.min(max, t + w);
+    const foot = height + lo - (i === 2 ? 0 : crouch),
+      top = height + hi - crouch;
+    if (Math.abs(slope) < 1e-8) {
+      if (y < foot || y > top) continue;
+    } else {
+      const a = (foot - y) / slope,
+        b = (top - y) / slope;
+      near = Math.max(near, Math.min(a, b));
+      far = Math.min(far, Math.max(a, b));
+    }
+    if (near <= far && near < max) {
+      hit = { distance: near, headshot: i === 0, limb: i === 2 };
+      max = near;
+    }
+  }
+  return hit;
+}
+function shoot(m, p, map) {
+  const w = WEAPONS[p.weapon];
+  p.ammo--;
+  p.cooldown += w.delay;
+  p.firing = 0.1;
+  p.lastShot = m.tick;
+  p.protect = 0;
+  const movement = Math.min(1, Math.hypot(p.vx, p.vz) / 5);
+  const spread =
+    w.spread *
+    ((p.aim ? 0.1 : 0.65) + movement * (p.aim ? 0.22 : 0.5) + p.recoil * 0.29 + (p.y ? 0.7 : 0)) *
+    (p.crouch ? 0.76 : 1);
+  const yaw = angle(p.yaw + (Math.random() - 0.5) * spread);
+  const pitch = p.pitch + (Math.random() - 0.5) * spread + p.recoil * (p.aim ? 0.003 : 0.006);
+  const y = eye(p),
+    dx = -Math.sin(yaw),
+    dz = -Math.cos(yaw),
+    slope = Math.tan(pitch);
+  const range = w.range * Math.cos(pitch);
+  let nearest = sightDistance(p.x, y, p.z, dx, slope, dz, map, range);
+  let victim = null,
+    contact = null;
+  const rewind = !p.bot && m.mode === 'team' ? clamp((finite(p.rttMs) + 55) / 50, 0, 3) : 0;
+  for (const q of m.players.values()) {
+    if (q.team === p.team || q.hp <= 0 || q.protect > 0) continue;
+    const h = bodyHit(p, positionAt(q, rewind), dx, dz, y, slope, nearest);
+    if (!h) continue;
+    nearest = h.distance;
+    victim = q;
+    contact = h;
+  }
+  p.recoil = Math.min(1.7, p.recoil + (p.weapon === 'TERN' ? 0.85 : 0.41));
+  const e = {
+    type: 'shot',
+    id: p.id,
+    x: p.x,
+    y,
+    z: p.z,
+    yaw,
+    pitch,
+    distance: nearest,
+    hit: victim?.id || null,
+    weapon: p.weapon,
+    seq: p.seq,
+    headshot: !!contact?.headshot,
+    damage: 0,
+    surface: victim ? 'player' : nearest >= range ? 'air' : y + slope * nearest < 0.01 ? 'ground' : 'wall',
+  };
+  m.events.push(e);
+  if (!victim) return;
+  const falloff = 1 - clamp((nearest - w.falloff) / (w.range - w.falloff), 0, 1) * 0.38;
+  const factor = p.bot ? DIFFICULTY[m.difficulty].damage : 1;
+  const damage = Math.round(
+    w.damage *
+      factor *
+      falloff *
+      (contact.headshot ? (p.weapon === 'TERN' ? 1.95 : 1.65) : contact.limb ? 0.77 : 1),
+  );
+  e.damage = Math.min(victim.hp, damage);
+  victim.hp -= e.damage;
+  victim.regen = 5;
+  if (victim.hp <= 0) {
+    victim.dead = 3;
+    victim.deaths++;
+    p.kills++;
+    if (m.rule === 'engagement') m.score[p.team]++;
+    m.events.push({
+      type: 'kill',
+      id: p.id,
+      target: victim.id,
+      by: p.name,
+      name: victim.name,
+      team: p.team,
+      weapon: p.weapon,
+      headshot: e.headshot,
+    });
+  }
+}
+function roundEnd(m) {
+  m.finished = 8;
+  m.events.push({ type: 'finish', winner: m.score[0] === m.score[1] ? -1 : m.score[0] > m.score[1] ? 0 : 1 });
+}
+function zoneControl(m, dt) {
+  const held = [0, 0];
+  for (const p of m.players.values())
+    if (p.hp > 0 && !p.disconnected && p.x * p.x + p.z * p.z < 30.25) held[p.team]++;
+  m.zone.contested = held[0] > 0 && held[1] > 0;
+  m.zone.owner = m.zone.contested || !held.some(Boolean) ? -1 : held[0] > 0 ? 0 : 1;
+  m.zoneClock += dt;
+  if (m.zoneClock >= 1 - 1e-8) {
+    m.zoneClock -= 1;
+    if (m.zone.owner >= 0) m.score[m.zone.owner]++;
+  }
+}
+export function advance(m, dt = TICK) {
+  const map = MAPS[m.mapName];
+  m.tick++;
+  m.events = [];
+  if (m.finished > 0) {
+    m.finished = Math.max(0, m.finished - dt);
+    if (m.finished < 1e-7) {
+      m.finished = 0;
+      m.round++;
+      m.time = ROUND;
+      m.score = [0, 0];
+      m.zoneClock = 0;
+      m.zone = { owner: -1, contested: false };
+      for (const p of m.players.values()) {
+        p.kills = 0;
+        p.deaths = 0;
+        respawn(m, p);
+      }
+    }
+    return;
+  }
+  m.time = Math.max(0, m.time - dt);
+  if (m.time < 1e-7) {
+    m.time = 0;
+    roundEnd(m);
+    return;
+  }
+  // Snapshot everyone before motion, then resolve shots from the same time slice.
+  for (const p of m.players.values()) {
+    if (p.hp <= 0) {
+      p.dead -= dt;
+      p.firing = 0;
+      p.reloading = 0;
+      p.slide = 0;
+      p.sprint = false;
+      if (p.dead <= 1e-7) respawn(m, p);
+      continue;
+    }
+    if (m.mode === 'team') {
+      p.history.push({ x: p.x, y: p.y, z: p.z, crouch: p.crouch });
+      if (p.history.length > 4) p.history.shift();
+    }
+    p.protect = Math.max(0, p.protect - dt);
+    p.recoil *= Math.exp(-dt * 5);
+    p.firing = Math.max(0, p.firing - dt);
+    p.cooldown = p.cooldown > 0 ? p.cooldown - dt : 0;
+    if (p.regen > 0) p.regen = Math.max(0, p.regen - dt);
+    else if (p.hp < 100) p.hp = Math.min(100, p.hp + dt * 20);
+    const w = WEAPONS[p.weapon];
+    if (p.reloading > 0) {
+      p.reloading -= dt;
+      if (p.reloading <= 1e-7) {
+        p.reloading = 0;
+        p.ammo = w.mag;
+      }
+    }
+    let i = p.bot
+      ? botInput(m, p, map, dt)
+      : m.tick - p.lastInput > 7 || p.disconnected
+        ? sanitizeInput({ yaw: p.yaw, pitch: p.pitch })
+        : p.input;
+    if (p.intent && !p.disconnected) {
+      i = {
+        ...i,
+        fire: i.fire || p.intent.fire,
+        jump: i.jump || p.intent.jump,
+        reload: i.reload || p.intent.reload,
+      };
+    }
+    p.intent = null;
+    move(p, i, map, dt);
+    if ((i.reload || !p.ammo) && p.ammo < w.mag && !p.reloading) p.reloading = w.reload;
+    p.trigger = i.fire && p.ammo > 0 && p.cooldown <= 1e-7 && !p.reloading;
+    if (p.trigger) p.protect = 0;
+  }
+  for (const p of m.players.values()) {
+    // Both players can fire on the same tick, even when the first shot is lethal.
+    if (p.trigger) shoot(m, p, map);
+    p.trigger = false;
+  }
+  if (m.rule === 'control') zoneControl(m, dt);
+  if (Math.max(...m.score) >= (m.rule === 'control' ? 60 : 30)) roundEnd(m);
+}
+export function applyInput(m, p, v) {
+  const i = sanitizeInput(v);
+  if (i.seq <= p.seq) return false;
+  // A down/up pair can arrive in one tick on a fast touchscreen.
+  if (i.fire || i.jump || i.reload) {
+    const hold = p.intent || (p.intent = { fire: false, jump: false, reload: false });
+    hold.fire ||= i.fire;
+    hold.jump ||= i.jump;
+    hold.reload ||= i.reload;
+  }
+  p.seq = i.seq;
+  p.input = i;
+  p.lastInput = m.tick;
+  return true;
+}
+const round3 = (v) => Math.round(v * 1000) / 1000;
+export function snapshot(m) {
+  return {
+    type: 'state',
+    tick: m.tick,
+    time: round3(m.time),
+    score: [...m.score],
+    zone: { ...m.zone },
+    rule: m.rule,
+    round: m.round,
+    finished: round3(m.finished),
+    events: m.events,
+    players: Array.from(m.players.values(), (p) => ({
+      id: p.id,
+      name: p.name,
+      x: round3(p.x),
+      z: round3(p.z),
+      y: round3(p.y),
+      vx: round3(p.vx),
+      vz: round3(p.vz),
+      vy: round3(p.vy),
+      yaw: round3(p.yaw),
+      pitch: round3(p.pitch),
+      hp: Math.ceil(p.hp),
+      ammo: p.ammo,
+      kills: p.kills,
+      deaths: p.deaths,
+      team: p.team,
+      bot: p.bot,
+      dead: round3(p.dead),
+      protect: round3(p.protect),
+      reloading: round3(p.reloading),
+      crouch: p.crouch,
+      aim: p.aim,
+      sprint: p.sprint,
+      voice: p.voice,
+      weapon: p.weapon,
+      seq: p.seq,
+      jumpHeld: p.jumpHeld,
+      slide: round3(p.slide),
+      slideLock: round3(p.slideLock),
+      life: p.life,
+      recoil: round3(p.recoil),
+      firing: round3(p.firing),
+      disconnected: !!p.disconnected,
+    })),
+  };
+}

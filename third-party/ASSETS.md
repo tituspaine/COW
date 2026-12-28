@@ -1,0 +1,25 @@
+# Asset provenance
+
+The game uses original layouts, geometry, animation and simulation. Visual references to other games do not supply any assets.
+
+## Art and audio
+
+- front.webp is original generated lobby art created with OpenAI ImageGen for this project. Gameplay renders independently in Three.js.
+- foley.mp3 is an original OpenAI Sound effects recording for COW Mobile. src/sound.mjs selects effects from the recording and mixes synthesized footsteps, wind, impact and other sounds.
+- Barlow.woff2 is Barlow Condensed ExtraBold Latin from [Fontsource](https://cdn.jsdelivr.net/fontsource/fonts/barlow-condensed@latest/latin-800-normal.woff2), distributed under [SIL OFL 1.1](Barlow-OFL.txt).
+- Three.js and its add-ons are distributed under the [MIT license](three-LICENSE.txt).
+
+## Environment photography
+
+[Poly Haven](https://polyhaven.com/license) provides these public-domain CC0 photographs and panoramas. Source HDRs were tone mapped and encoded in WebP. Diffuse textures were resized and compressed.
+
+- harbor-sky.webp — [Industrial Sunset (Pure Sky)](https://polyhaven.com/a/industrial_sunset_puresky)
+- alpine-sky.webp — [Passendorf Snow](https://polyhaven.com/a/passendorf_snow)
+- [Asphalt 02](https://polyhaven.com/a/asphalt_02)
+- [Concrete Wall 007](https://polyhaven.com/a/concrete_wall_007)
+- [Concrete Slab Wall 02](https://polyhaven.com/a/concrete_slab_wall_02)
+- [Painted Metal Shutter](https://polyhaven.com/a/painted_metal_shutter)
+- [Plywood](https://polyhaven.com/a/plywood)
+- [Rusty Painted Metal](https://polyhaven.com/a/rusty_painted_metal)
+- [Snow 02](https://polyhaven.com/a/snow_02)
+- [Snow 04](https://polyhaven.com/a/snow_04)

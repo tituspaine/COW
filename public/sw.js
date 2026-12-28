@@ -1,1 +1,59 @@
-const cache='cow-web-012';const assets=['/','/style.css','/app.js','/offline.js','/manifest.webmanifest','/icon.svg'];self.addEventListener('install',e=>e.waitUntil(caches.open(cache).then(c=>c.addAll(assets)).then(()=>self.skipWaiting())));self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('cow-web-')&&k!==cache).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));self.addEventListener('fetch',e=>{let u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==location.origin||u.pathname.startsWith('/api/')||e.request.headers.get('upgrade')==='websocket')return;e.respondWith(fetch(e.request).then(r=>{if(r.ok&&assets.includes(u.pathname)){const copy=r.clone();e.waitUntil(caches.open(cache).then(c=>c.put(e.request,copy)))}return r}).catch(()=>caches.match(e.request).then(r=>r||Response.error())))})
+// A new cache installs atomically before the previous shell is discarded.
+const cache = 'cow-web-020-1';
+const assets = [
+  '/',
+  '/style.css',
+  '/app.js',
+  '/offline.js',
+  '/manifest.webmanifest',
+  '/icon.svg',
+  '/Barlow.woff2',
+  '/foley.mp3',
+  ...[
+    'front',
+    'alpine-sky',
+    'harbor-sky',
+    'asphalt_02',
+    'concrete_wall_007',
+    'concrete_slab_wall_02',
+    'painted_metal_shutter',
+    'plywood',
+    'rusty_painted_metal',
+    'snow_02',
+    'snow_04',
+  ].map((n) => '/' + n + '.webp'),
+];
+self.addEventListener('install', (e) =>
+  e.waitUntil(
+    caches
+      .open(cache)
+      .then((c) => c.addAll(assets.map((path) => new Request(path, { cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
+  ),
+);
+self.addEventListener('activate', (e) =>
+  e.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(keys.filter((k) => k.startsWith('cow-web-') && k !== cache).map((k) => caches.delete(k))),
+      )
+      .then(() => self.clients.claim()),
+  ),
+);
+self.addEventListener('fetch', (e) => {
+  const u = new URL(e.request.url);
+  if (e.request.method !== 'GET' || u.origin !== location.origin || !assets.includes(u.pathname)) return;
+  e.respondWith(
+    (async () => {
+      if (u.pathname === '/' || u.pathname.endsWith('.js') || u.pathname.endsWith('.css')) {
+        try {
+          const response = await fetch(e.request);
+          if (response.ok) return response;
+        } catch {}
+      }
+      const saved = await caches.open(cache);
+      return (await saved.match(u.pathname)) || fetch(e.request);
+    })(),
+  );
+});

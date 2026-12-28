@@ -1,3 +1,46 @@
-import {createMatch,addPlayer,syncBots,advance,applyInput,snapshot,TICK} from './sim.mjs';
-let match=null,id='local',timer=null,paused=false,last=0,acc=0;
-self.onmessage=e=>{let m=e.data;if(m.type==='start'){clearInterval(timer);match=createMatch(m.map,'solo',5,m.rule);addPlayer(match,id,m.name,m.weapon);syncBots(match);self.postMessage(snapshot(match));last=performance.now();acc=0;timer=setInterval(()=>{let now=performance.now(),dt=Math.min(.25,(now-last)/1000);last=now;if(paused)return;acc+=dt;while(acc>=TICK){acc-=TICK;advance(match);self.postMessage(snapshot(match))}},50)}else if(m.type==='input'&&match){applyInput(match,match.players.get(id),m)}else if(m.type==='pause'){paused=m.value===true;last=performance.now();acc=0}else if(m.type==='stop'){clearInterval(timer);match=null}};
+import { createMatch, addPlayer, syncBots, advance, applyInput, snapshot, TICK } from './sim.mjs';
+let match = null,
+  timer = null,
+  paused = false,
+  last = 0,
+  acc = 0;
+const id = 'local';
+function step() {
+  const now = performance.now(),
+    dt = Math.min(0.25, (now - last) / 1000);
+  last = now;
+  if (paused || !match) return;
+  acc += dt;
+  while (acc >= TICK) {
+    acc -= TICK;
+    advance(match);
+    self.postMessage(snapshot(match));
+  }
+}
+self.onmessage = ({ data: m }) => {
+  if (m.type === 'start') {
+    clearInterval(timer);
+    match = createMatch(m.map, m.solo === true ? 'solo' : 'offline', 5, m.rule, m.difficulty);
+    addPlayer(match, id, m.name, m.weapon);
+    syncBots(match);
+    paused = false;
+    last = performance.now();
+    acc = 0;
+    self.postMessage(snapshot(match));
+    timer = setInterval(step, TICK * 1000);
+  } else if (m.type === 'input' && match) {
+    applyInput(match, match.players.get(id), m);
+  } else if (m.type === 'pause') {
+    paused = m.value === true;
+    last = performance.now();
+    acc = 0;
+    if (paused && match) {
+      const p = match.players.get(id);
+      p.intent = null;
+      p.lastInput = -100;
+    }
+  } else if (m.type === 'stop') {
+    clearInterval(timer);
+    match = null;
+  }
+};

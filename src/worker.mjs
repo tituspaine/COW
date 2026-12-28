@@ -1,70 +1,388 @@
-import {DurableObject} from 'cloudflare:workers';
-import {VERSION,MAPS,TICK,createMatch,addPlayer,applyInput,advance,snapshot,syncBots} from './sim.mjs';
-const json=(o,status=200)=>Response.json(o,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
-const sameOrigin=r=>!r.headers.get('Origin')||r.headers.get('Origin')===new URL(r.url).origin;
-export default {async fetch(r,env){
- let u=new URL(r.url);
- if(u.pathname==='/api/health')return json({ok:true,version:VERSION,name:'COW Mobile',transport:'authoritative websocket',voice:!!env.TURN_TOKEN?'relay available':'direct WebRTC'});
- if(u.pathname==='/api/match'){
-  if(r.method!=='GET'||r.headers.get('Upgrade')?.toLowerCase()!=='websocket')return json({error:'WebSocket required'},426);
-  if(!sameOrigin(r))return json({error:'Origin refused'},403);
-  let room=u.searchParams.get('room')||'PUBLIC',map=u.searchParams.get('map')||'harbor',rule=u.searchParams.get('rule')||'engagement';
-  if(env.JOIN_LIMIT){const check=await env.JOIN_LIMIT.limit({key:r.headers.get('CF-Connecting-IP')||'unknown'});if(!check.success)return json({error:'Connection limit. Try again in a minute.'},429)}
-  if(!/^[A-Z0-9]{4,10}$/.test(room)||!MAPS[map]||!['engagement','control'].includes(rule))return json({error:'Invalid room'},400);
-  return env.MATCH.getByName(room+':'+map+':'+rule).fetch(r);
- }
- let res=await env.ASSETS.fetch(r);
- let headers=new Headers(res.headers);headers.set('x-content-type-options','nosniff');headers.set('referrer-policy','no-referrer');headers.set('permissions-policy','microphone=(self), camera=(), geolocation=()');headers.set('content-security-policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss:; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
- return new Response(res.body,{status:res.status,headers});
-}};
-export class MatchRoom extends DurableObject{
- constructor(ctx,env){super(ctx,env);this.connections=new Map();this.match=null;this.timer=null}
- async fetch(r){
-  let url=new URL(r.url);if(this.connections.size>=10)return json({error:'Match full'},503);
-  if(!this.match){this.match=createMatch(url.searchParams.get('map'),'team',5,url.searchParams.get('rule')||'engagement');this.match.voiceScope=url.searchParams.get('room')==='PUBLIC'?'team':'room'}
-  const id=crypto.randomUUID(),pair=new WebSocketPair(),[client,server]=Object.values(pair);
-  server.accept();const peer={id,server,joined:false,tokens:90,stamp:Date.now(),last:Date.now(),iceAt:0,signals:0};
-  this.connections.set(id,peer);
-  server.addEventListener('message',e=>this.message(peer,e.data));
-  server.addEventListener('close',()=>this.remove(peer));server.addEventListener('error',()=>this.remove(peer));
-  this.send(peer,{type:'hello',id,version:VERSION,map:this.match.mapName,voiceScope:this.match.voiceScope});
-  if(!this.timer)this.timer=setInterval(()=>this.step(),TICK*1000);
-  return new Response(null,{status:101,webSocket:client});
- }
- send(peer,data){try{peer.server.send(typeof data==='string'?data:JSON.stringify(data))}catch{this.remove(peer)}}
- remove(peer){if(!this.connections.delete(peer.id))return;try{peer.server.close()}catch{};this.match?.players.delete(peer.id);if(this.connections.size===0){clearInterval(this.timer);this.timer=null;this.match=null}}
- async message(peer,data){
-  if(typeof data!=='string'||data.length>12000){peer.server.close(1009,'Message too large');return}
-  let now=Date.now();peer.tokens=Math.min(90,peer.tokens+(now-peer.stamp)*.04);peer.stamp=now;if(--peer.tokens<0){peer.server.close(1008,'Rate limit');return}
-  let x;try{x=JSON.parse(data)}catch{return}if(!x||typeof x!=='object')return;peer.last=now;
-  if(x.type==='join'&&!peer.joined){
-   peer.joined=true;const name=String(x.name||'Operator').replace(/[^\p{L}\p{N} _.-]/gu,'').trim().slice(0,18)||'Operator';
-   addPlayer(this.match,peer.id,name,x.weapon);syncBots(this.match);this.send(peer,{type:'welcome',id:peer.id,room: this.match.mapName});return
+import { DurableObject } from 'cloudflare:workers';
+import {
+  VERSION,
+  MAPS,
+  WEAPONS,
+  TICK,
+  createMatch,
+  addPlayer,
+  applyInput,
+  advance,
+  snapshot,
+  syncBots,
+  sanitizeInput,
+} from './sim.mjs';
+
+const json = (o, status = 200) =>
+  Response.json(o, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
+const sameOrigin = (r) => !r.headers.get('Origin') || r.headers.get('Origin') === new URL(r.url).origin;
+const fallback = [{ urls: 'stun:stun.cloudflare.com:3478' }];
+const MAX_PLAYERS = 10,
+  GRACE = 15000,
+  ICE_TTL = 900;
+const validKey = (obj, k) => typeof k === 'string' && Object.hasOwn(obj, k);
+export default {
+  async fetch(r, env) {
+    const u = new URL(r.url);
+    if (u.pathname === '/api/health')
+      return json({
+        ok: true,
+        version: VERSION,
+        name: 'COW Mobile',
+        transport: 'authoritative websocket',
+        voice: env.TURN_TOKEN && env.TURN_KEY ? 'relay available' : 'direct WebRTC',
+      });
+    if (u.pathname === '/api/match') {
+      if (r.method !== 'GET' || r.headers.get('Upgrade')?.toLowerCase() !== 'websocket')
+        return json({ error: 'WebSocket required' }, 426);
+      if (!sameOrigin(r)) return json({ error: 'Origin refused' }, 403);
+      const room = u.searchParams.get('room') || 'PUBLIC',
+        map = u.searchParams.get('map') || 'harbor',
+        rule = u.searchParams.get('rule') || 'engagement';
+      if (!/^[A-Z0-9]{4,10}$/.test(room) || !validKey(MAPS, map) || !['engagement', 'control'].includes(rule))
+        return json({ error: 'Invalid room' }, 400);
+      if (env.JOIN_LIMIT) {
+        const check = await env.JOIN_LIMIT.limit({ key: r.headers.get('CF-Connecting-IP') || 'unknown' });
+        if (!check.success) return json({ error: 'Connection limit. Try again in a minute.' }, 429);
+      }
+      return env.MATCH.getByName(room + ':' + map + ':' + rule).fetch(r);
+    }
+    const res = await env.ASSETS.fetch(r);
+    const headers = new Headers(res.headers);
+    headers.set('x-content-type-options', 'nosniff');
+    headers.set('referrer-policy', 'no-referrer');
+    headers.set('permissions-policy', 'microphone=(self), camera=(), geolocation=()');
+    headers.set(
+      'content-security-policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss:; media-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+    );
+    return new Response(res.body, { status: res.status, headers });
+  },
+};
+
+// Only allow the audio call protocol through the match. Drop data channels, video
+// and arbitrary messages. Both endpoints also have to be opted in to this scope.
+function validSignal(d) {
+  if (!d || typeof d !== 'object') return false;
+  if (d.sid != null && !(typeof d.sid === 'string' && /^[\da-z-]{1,48}$/i.test(d.sid))) return false;
+  const keys = Object.keys(d).filter((k) => k !== 'sid');
+  if (keys.length !== 1) return false;
+  if (d.restart === true) return true;
+  const c = d.candidate;
+  if (c)
+    return (
+      typeof c.candidate === 'string' && c.candidate.length <= 1300 && /^candidate:[^\r\n]+$/.test(c.candidate)
+    );
+  const desc = d.description;
+  if (
+    !desc ||
+    !['offer', 'answer'].includes(desc.type) ||
+    typeof desc.sdp !== 'string' ||
+    desc.sdp.length > 9500
+  )
+    return false;
+  const media = desc.sdp.match(/^m=\S+/gm);
+  return media?.length === 1 && media[0] === 'm=audio';
+}
+
+export class MatchRoom extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.connections = new Map();
+    this.seats = new Map();
+    this.match = null;
+    this.timer = null;
   }
-  if(!peer.joined)return;let p=this.match.players.get(peer.id);if(!p)return;
-  if(x.type==='input'){applyInput(this.match,p,x);return}
-  if(x.type==='ping'){this.send(peer,{type:'pong',at:x.at});return}
-  if(x.type==='voice'){p.voice=x.enabled===true;return}
-  if(x.type==='signal'&&p.voice){
-   const t=this.connections.get(x.to),other=this.match.players.get(x.to);
-   if(t?.joined&&other?.voice&&(this.match.voiceScope==='room'||other.team===p.team)&&typeof x.payload==='object'&&x.payload!==null&&JSON.stringify(x.payload).length<10500)this.send(t,{type:'signal',from:peer.id,payload:x.payload});return
+  async fetch(r) {
+    const url = new URL(r.url);
+    // Leave a few unauthenticated slots so a full room can still resume a seat.
+    if (this.connections.size >= MAX_PLAYERS + 4) return json({ error: 'Match busy' }, 503);
+    if (!this.match) {
+      this.match = createMatch(
+        url.searchParams.get('map') || 'harbor',
+        'team',
+        5,
+        url.searchParams.get('rule') || 'engagement',
+      );
+      this.match.voiceScope = (url.searchParams.get('room') || 'PUBLIC') === 'PUBLIC' ? 'team' : 'room';
+    }
+    const id = crypto.randomUUID(),
+      pair = new WebSocketPair(),
+      [client, server] = Object.values(pair);
+    server.accept();
+    const now = Date.now(),
+      peer = {
+        id,
+        server,
+        joined: false,
+        tokens: 125,
+        stamp: now,
+        last: now,
+        started: now,
+        probeAt: 0,
+        ip: r.headers.get('CF-Connecting-IP') || 'unknown',
+      };
+    this.connections.set(id, peer);
+    server.addEventListener('message', (e) => this.message(peer, e.data));
+    server.addEventListener('close', (e) => this.remove(peer, e.code === 1000 && e.reason === 'leave'));
+    server.addEventListener('error', () => this.remove(peer));
+    this.send(peer, {
+      type: 'hello',
+      id,
+      version: VERSION,
+      map: this.match.mapName,
+      voiceScope: this.match.voiceScope,
+    });
+    if (!this.timer) this.timer = setInterval(() => this.step(), TICK * 1000);
+    return new Response(null, { status: 101, webSocket: client });
   }
-  if(x.type==='ice'&&p.voice){
-   if(peer.iceAt&&now-peer.iceAt<120000){if(peer.iceServers)this.send(peer,{type:'ice',servers:peer.iceServers});return}
-   peer.iceAt=now;
-   let servers=[{urls:'stun:stun.cloudflare.com:3478'}];
-   if(this.env.TURN_KEY&&this.env.TURN_TOKEN)try{
-    let res=await fetch('https://rtc.live.cloudflare.com/v1/turn/keys/'+this.env.TURN_KEY+'/credentials/generate',{method:'POST',headers:{Authorization:'Bearer '+this.env.TURN_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({ttl:900})});
-    if(res.ok){let v=await res.json();servers=Array.isArray(v.iceServers)?v.iceServers:[v.iceServers];servers=servers.filter(Boolean)}
-   }catch{}
-   peer.iceServers=servers;this.send(peer,{type:'ice',servers});return
+  current(peer) {
+    return this.connections.get(peer.id) === peer;
   }
- }
- step(){
-  if(!this.match)return;for(const p of [...this.connections.values()])if(Date.now()-p.last>45000||(!p.joined&&Date.now()-p.last>8000)){try{p.server.close(1001,'Idle')}catch{}this.remove(p)}
-  if(!this.match)return;
-  if(this.match.tick%40===0)syncBots(this.match);
-  advance(this.match);let data=JSON.stringify(snapshot(this.match));
-  for(const p of this.connections.values())if(p.joined)this.send(p,data)
- }
+  send(peer, data) {
+    if (!this.current(peer)) return;
+    try {
+      peer.server.send(typeof data === 'string' ? data : JSON.stringify(data));
+    } catch {
+      this.remove(peer);
+    }
+  }
+  disableVoice(p) {
+    if (!p?.voice) return;
+    p.voice = false;
+    // A mute/unmute can occur between two snapshots. Promptly terminate the
+    // old peer so a fresh opt-in always gets a fresh negotiation.
+    for (const t of this.connections.values()) {
+      const other = t.joined && this.match.players.get(t.id);
+      if (other?.voice && (this.match.voiceScope === 'room' || p.team === other.team))
+        this.send(t, { type: 'voice-ended', from: p.id });
+    }
+  }
+  remove(peer, leave = false, code = 1000, reason = '') {
+    if (!this.current(peer)) return;
+    this.connections.delete(peer.id);
+    try {
+      peer.server.close(code, reason);
+    } catch {}
+    const seat = peer.seat;
+    if (seat) {
+      const p = this.match.players.get(peer.id);
+      if (p) {
+        this.disableVoice(p);
+        p.disconnected = true;
+        p.intent = null;
+        p.input = sanitizeInput({ yaw: p.yaw, pitch: p.pitch });
+      }
+      seat.expires = leave ? 0 : Date.now() + GRACE;
+      if (leave) this.release(seat);
+    }
+    this.maybeStop();
+  }
+  release(seat) {
+    this.seats.delete(seat.token);
+    this.match.players.delete(seat.id);
+    if (this.seats.size) syncBots(this.match);
+  }
+  maybeStop() {
+    if (this.connections.size || this.seats.size) return;
+    clearInterval(this.timer);
+    this.timer = null;
+    this.match = null;
+  }
+  join(peer, x, now) {
+    // The random bearer token stays out of URLs, logs and broadcasts.
+    let seat = this.seats.get(x.resume);
+    if (seat && seat.expires <= now) {
+      this.release(seat);
+      seat = null;
+    }
+    const resumed = !!seat;
+    if (seat) {
+      const old = this.connections.get(seat.id);
+      if (old) this.remove(old, false, 4001, 'Resumed elsewhere');
+      this.connections.delete(peer.id);
+      peer.id = seat.id;
+      this.connections.set(peer.id, peer);
+      seat.expires = Infinity;
+      const p = this.match.players.get(peer.id);
+      p.disconnected = false;
+      p.voice = false;
+      p.intent = null;
+      p.rttMs = 0;
+      p.input = sanitizeInput({ yaw: p.yaw, pitch: p.pitch });
+    } else {
+      if (this.seats.size >= MAX_PLAYERS) {
+        this.send(peer, { type: 'full' });
+        this.remove(peer, true, 4002, 'Match full');
+        return;
+      }
+      const name =
+        (typeof x.name === 'string' ? x.name : '')
+          .replace(/[^\p{L}\p{N} _.-]/gu, '')
+          .trim()
+          .slice(0, 18) || 'Operator';
+      addPlayer(this.match, peer.id, name, validKey(WEAPONS, x.weapon) ? x.weapon : 'VELA');
+      seat = { id: peer.id, token: crypto.randomUUID(), expires: Infinity, iceAt: 0 };
+      this.seats.set(seat.token, seat);
+      syncBots(this.match);
+    }
+    peer.joined = true;
+    peer.seat = seat;
+    this.send(peer, {
+      type: 'welcome',
+      id: peer.id,
+      room: this.match.mapName,
+      resume: seat.token,
+      resumed,
+      voiceScope: this.match.voiceScope,
+    });
+  }
+  async ice(peer, now) {
+    const { seat } = peer;
+    if (seat.fetching) return;
+    if (seat.iceServers && now < seat.refresh) {
+      this.send(peer, { type: 'ice', servers: seat.iceServers, refreshMs: Math.max(2000, seat.refresh - now) });
+      return;
+    }
+    seat.fetching = true;
+    let servers = fallback;
+    try {
+      if (this.env.TURN_KEY && this.env.TURN_TOKEN) {
+        const limit = this.env.JOIN_LIMIT;
+        if (!limit || (await limit.limit({ key: 'voice:' + peer.ip })).success) {
+          const ac = new AbortController(),
+            timer = setTimeout(() => ac.abort(), 6500);
+          try {
+            const res = await fetch(
+              'https://rtc.live.cloudflare.com/v1/turn/keys/' + this.env.TURN_KEY + '/credentials/generate',
+              {
+                method: 'POST',
+                headers: { Authorization: 'Bearer ' + this.env.TURN_TOKEN, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ttl: ICE_TTL }),
+                signal: ac.signal,
+              },
+            );
+            if (res.ok) {
+              const v = await res.json(),
+                raw = Array.isArray(v.iceServers) ? v.iceServers : [v.iceServers];
+              const clean = raw
+                .filter((s) => s?.urls)
+                .map((s) => ({
+                  ...s,
+                  urls: [].concat(s.urls).filter((u) => typeof u === 'string' && !/:53(?:\?|$)/.test(u)),
+                }))
+                .filter((s) => s.urls.length);
+              if (clean.some((s) => s.urls.some((u) => /^turns?:/.test(u)))) servers = clean;
+            }
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+      }
+    } catch {
+    } finally {
+      seat.fetching = false;
+    }
+    seat.iceServers = servers;
+    const refreshMs = servers !== fallback ? (ICE_TTL - 180) * 1000 : 30000;
+    seat.refresh = now + refreshMs;
+    const active = this.connections.get(seat.id);
+    if (active?.seat === seat && this.match?.players.get(seat.id)?.voice)
+      this.send(active, { type: 'ice', servers, refreshMs });
+  }
+  async message(peer, data) {
+    if (!this.current(peer)) return;
+    if (typeof data !== 'string' || data.length > 12000) {
+      this.remove(peer, true, 1009, 'Message too large');
+      return;
+    }
+    const now = Date.now();
+    peer.tokens = Math.min(125, peer.tokens + (now - peer.stamp) * 0.05);
+    peer.stamp = now;
+    if (--peer.tokens < 0) {
+      this.remove(peer, true, 1008, 'Rate limit');
+      return;
+    }
+    let x;
+    try {
+      x = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (!x || typeof x !== 'object') return;
+    if (x.type === 'join' && !peer.joined) {
+      this.join(peer, x, now);
+      return;
+    }
+    if (!peer.joined) return;
+    const p = this.match.players.get(peer.id);
+    if (!p) return;
+    if (x.type === 'input') {
+      if (applyInput(this.match, p, x)) peer.last = now;
+      return;
+    }
+    if (x.type === 'ping' && Number.isFinite(x.at)) {
+      peer.last = now;
+      this.send(peer, { type: 'pong', at: x.at });
+      return;
+    }
+    if (x.type === 'probe' && peer.probe && x.n === peer.probe) {
+      peer.probe = null;
+      peer.last = now;
+      const sample = Math.min(300, Math.max(0, now - peer.probeAt));
+      p.rttMs = p.rttMs ? Math.min(sample, p.rttMs * 0.8 + sample * 0.2) : sample;
+      return;
+    }
+    if (x.type === 'leave') {
+      this.remove(peer, true);
+      return;
+    }
+    if (x.type === 'voice') {
+      if (x.enabled === true) {
+        if (!p.voice) peer.lastIce = 0;
+        p.voice = true;
+      } else this.disableVoice(p);
+      return;
+    }
+    if (x.type === 'signal' && p.voice) {
+      const t = this.connections.get(x.to),
+        other = this.match.players.get(x.to);
+      if (
+        t?.joined &&
+        t !== peer &&
+        other?.voice &&
+        (this.match.voiceScope === 'room' || other.team === p.team) &&
+        validSignal(x.payload)
+      )
+        this.send(t, { type: 'signal', from: peer.id, payload: x.payload });
+      return;
+    }
+    if (x.type === 'ice' && p.voice && (!peer.lastIce || now - peer.lastIce > 1000)) {
+      peer.lastIce = now;
+      await this.ice(peer, now);
+    }
+  }
+  step() {
+    if (!this.match) return;
+    const now = Date.now();
+    for (const peer of this.connections.values()) {
+      if (now - peer.last > 15000 || (!peer.joined && now - peer.started > 8000)) {
+        this.remove(peer, false, 1001, 'Idle');
+        continue;
+      }
+      if (peer.joined && now - peer.probeAt >= 2500) {
+        peer.probe = crypto.randomUUID();
+        peer.probeAt = now;
+        this.send(peer, { type: 'probe', n: peer.probe });
+      }
+    }
+    for (const seat of this.seats.values()) if (seat.expires <= now) this.release(seat);
+    this.maybeStop();
+    if (!this.match || !this.seats.size) return;
+    if (this.match.tick % 40 === 0) syncBots(this.match);
+    advance(this.match);
+    if (!this.connections.size) return;
+    const data = JSON.stringify(snapshot(this.match));
+    for (const p of this.connections.values()) if (p.joined) this.send(p, data);
+  }
 }

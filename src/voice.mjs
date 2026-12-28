@@ -1,0 +1,493 @@
+// One transport per mounted game. Tokens never leave this closure except to
+// rejoin the same room. Explicit leave always discards them.
+export function createTransport({
+  onWelcome,
+  onState,
+  onPing,
+  onNetwork,
+  onLeave,
+  voiceButton,
+  voiceStatus,
+  relayOnly = false,
+}) {
+  let options = null,
+    ws = null,
+    ready = false,
+    token = null,
+    watchdog = 0,
+    retry = 0,
+    failures = 0,
+    lastPacket = 0,
+    lastPing = 0;
+  const send = (message) => {
+    if (!ready || ws?.readyState !== WebSocket.OPEN || ws.bufferedAmount > 65536) return false;
+    try {
+      ws.send(JSON.stringify(message));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const voice = createVoice(voiceButton, voiceStatus, send, relayOnly);
+  function stop() {
+    clearInterval(watchdog);
+    clearTimeout(retry);
+    voice.stop();
+    voiceButton.disabled = true;
+    send({ type: 'leave' });
+    const prev = ws;
+    ws = null;
+    options = null;
+    token = null;
+    ready = false;
+    failures = 0;
+    try {
+      prev?.close(1000, 'leave');
+    } catch {}
+  }
+  function fail(text) {
+    stop();
+    onLeave(text);
+  }
+  function retryConnection(socket) {
+    if (!options || ws !== socket) return;
+    ws = null;
+    ready = false;
+    voice.stop('MIC OFF · RECONNECTING');
+    voiceButton.disabled = true;
+    try {
+      socket.close();
+    } catch {}
+    if (++failures > 5) return fail('Connection lost. Rejoin your match or try offline practice.');
+    onNetwork('RECONNECTING · ' + failures + '/5');
+    clearTimeout(retry);
+    retry = setTimeout(connect, Math.min(3000, 200 * 2 ** (failures - 1)) + Math.random() * 160);
+  }
+  function connect() {
+    if (!options || ws) return;
+    clearTimeout(retry);
+    const { map, rule, name, weapon, room } = options;
+    const url = new URL('/api/match', location.href);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.search = new URLSearchParams({ map, rule, room });
+    try {
+      ws = new WebSocket(url);
+    } catch {
+      return fail('Cannot open a match in this browser.');
+    }
+    const socket = ws;
+    let voiceScope;
+    lastPacket = performance.now();
+    lastPing = 0;
+    socket.onmessage = (ev) => {
+      if (socket !== ws) return;
+      let m;
+      try {
+        m = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+      if (m.type === 'hello') {
+        voiceScope = m.voiceScope;
+        socket.send(JSON.stringify({ type: 'join', name, weapon, resume: token }));
+        return;
+      }
+      if (m.type === 'full') return fail('This match is full. Try another match code.');
+      if (m.type === 'welcome') {
+        ready = true;
+        token = m.resume;
+        voice.reset(m.id, m.voiceScope || voiceScope);
+        onWelcome(m);
+        return;
+      }
+      if (!ready) return;
+      if (m.type === 'state') {
+        failures = 0;
+        lastPacket = performance.now();
+        voice.update(m.players);
+        onState(m);
+      } else if (m.type === 'probe') send({ type: 'probe', n: m.n });
+      else if (m.type === 'pong') onPing(Math.max(0, Math.round(performance.now() - m.at)));
+      else if (m.type === 'ice' || m.type === 'signal' || m.type === 'voice-ended') voice.message(m);
+    };
+    socket.onclose = (e) => {
+      if (socket !== ws) return;
+      if (e.code === 4001) return fail('The match resumed on another connection.');
+      if (e.code === 4002) return fail('This match is full. Try another code.');
+      if (e.code === 1008 || e.code === 1009) return fail('Connection limit reached. Try again in a minute.');
+      retryConnection(socket);
+    };
+    socket.onerror = () => {
+      if (ws === socket) onNetwork('NETWORK INTERRUPTED');
+    };
+  }
+  function check() {
+    if (!options || !ws) return;
+    const now = performance.now();
+    if (now - lastPacket > (ready ? 5000 : 8500) || ws.bufferedAmount > 180000) return retryConnection(ws);
+    if (ready && now - lastPing >= 2400) {
+      lastPing = now;
+      send({ type: 'ping', at: now });
+    }
+  }
+  function start(next) {
+    stop();
+    options = next;
+    onNetwork('CONNECTING · ' + next.room);
+    watchdog = setInterval(check, 500);
+    connect();
+  }
+  window.addEventListener('online', () => {
+    if (options && !ws) connect();
+    else check();
+  });
+  window.addEventListener('pagehide', () => voice.stop());
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (voice.active()) voice.stop('MIC OFF · TAP TO REJOIN');
+    } else check();
+  });
+  return { start, stop, send };
+}
+
+function createVoice(button, status, send, relayOnly) {
+  let id,
+    scope,
+    roster = [],
+    stream = null,
+    requesting = false,
+    servers = null,
+    epoch = 0,
+    refresh = 0,
+    deadline = 0;
+  const peers = new Map(),
+    inbox = [];
+  function message(text) {
+    if (status.textContent !== text) status.textContent = text;
+  }
+  function text() {
+    if (!stream) return;
+    const scopeName = scope === 'room' ? 'ROOM' : 'TEAM';
+    let connected = 0,
+      blocked = false;
+    for (const p of peers.values()) {
+      connected += Number(p.connected);
+      blocked ||= p.blocked;
+    }
+    if (blocked) return message('TAP PLAY AREA TO HEAR VOICE');
+    const detail = !servers
+      ? 'CONNECTING'
+      : !peers.size
+        ? 'WAITING FOR PLAYERS'
+        : connected
+          ? connected + ' CONNECTED'
+          : 'LINKING';
+    message(scopeName + ' VOICE · ' + detail);
+  }
+  function drop(pid) {
+    const p = peers.get(pid);
+    if (!p) return;
+    peers.delete(pid);
+    clearTimeout(p.timer);
+    p.pc.ontrack = p.pc.onicecandidate = p.pc.onconnectionstatechange = p.pc.oniceconnectionstatechange = null;
+    p.pc.close();
+    p.audio.srcObject = null;
+    p.audio.remove();
+  }
+  function stop(msg = '') {
+    epoch++;
+    requesting = false;
+    clearTimeout(refresh);
+    clearTimeout(deadline);
+    if (stream) {
+      send({ type: 'voice', enabled: false });
+      for (const track of stream.getTracks()) {
+        track.onended = null;
+        track.stop();
+      }
+    }
+    stream = null;
+    servers = null;
+    inbox.length = 0;
+    for (const pid of peers.keys()) drop(pid);
+    button.textContent = 'MIC OFF';
+    button.classList.remove('on');
+    button.setAttribute('aria-pressed', 'false');
+    message(msg);
+  }
+  function setServers(list, ms) {
+    if (!stream) return;
+    clearTimeout(deadline);
+    clearTimeout(refresh);
+    servers = list;
+    const config = { iceServers: servers, iceTransportPolicy: relayOnly ? 'relay' : 'all' };
+    for (const p of peers.values()) {
+      try {
+        p.pc.setConfiguration(config);
+      } catch {
+        scheduleRestart(p, 200);
+      }
+    }
+    refresh = setTimeout(requestIce, ms);
+    sync();
+    text();
+  }
+  function requestIce() {
+    if (!stream) return;
+    send({ type: 'ice' });
+    clearTimeout(deadline);
+    deadline = setTimeout(() => {
+      if (!stream) return;
+      if (servers) refresh = setTimeout(requestIce, 10000);
+      else setServers([{ urls: 'stun:stun.cloudflare.com:3478' }], 10000);
+    }, 7700);
+  }
+  button.onclick = async () => {
+    if (stream || requesting) {
+      stop();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+      message('VOICE UNAVAILABLE HERE');
+      return;
+    }
+    requesting = true;
+    const gen = ++epoch;
+    button.textContent = 'CANCEL';
+    message('ALLOW MICROPHONE');
+    try {
+      const media = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+        video: false,
+      });
+      if (gen !== epoch || document.hidden) {
+        media.getTracks().forEach((t) => t.stop());
+        if (gen === epoch) stop();
+        return;
+      }
+      stream = media;
+      requesting = false;
+      const track = media.getAudioTracks()[0];
+      if (!track || track.readyState === 'ended') return stop('MIC UNAVAILABLE');
+      track.onended = () => {
+        if (gen === epoch) stop('MIC INTERRUPTED · TAP TO REJOIN');
+      };
+      if (!send({ type: 'voice', enabled: true })) return stop('RECONNECT TO USE MIC');
+      button.textContent = 'MIC ON';
+      button.classList.add('on');
+      button.setAttribute('aria-pressed', 'true');
+      requestIce();
+      text();
+    } catch (e) {
+      if (gen === epoch)
+        stop(
+          e.name === 'NotAllowedError'
+            ? 'ALLOW MIC IN SITE SETTINGS'
+            : e.name === 'NotFoundError'
+              ? 'NO MICROPHONE FOUND'
+              : 'MIC UNAVAILABLE · TRY AGAIN',
+        );
+    }
+  };
+  function current(p) {
+    return peers.get(p.pid) === p && !!stream;
+  }
+  function canHear(pid) {
+    const self = roster.find((p) => p.id === id),
+      other = roster.find((p) => p.id === pid);
+    return (
+      self &&
+      other &&
+      other.id !== id &&
+      other.voice &&
+      !other.bot &&
+      !other.disconnected &&
+      (scope === 'room' || self.team === other.team)
+    );
+  }
+  function post(p, payload) {
+    if (current(p)) send({ type: 'signal', to: p.pid, payload: { ...payload, sid: p.sid } });
+  }
+  function scheduleRestart(p, delay) {
+    if (!current(p)) return;
+    clearTimeout(p.timer);
+    p.timer = setTimeout(() => {
+      if (!current(p) || !canHear(p.pid)) return;
+      if (id < p.pid) dial(p.pid);
+      else {
+        post(p, { restart: true });
+        scheduleRestart(p, 10500);
+      }
+    }, delay);
+  }
+  function play(p) {
+    if (!current(p)) return;
+    p.audio
+      .play()
+      .then(() => {
+        if (current(p)) {
+          p.blocked = false;
+          text();
+        }
+      })
+      .catch(() => {
+        if (current(p)) {
+          p.blocked = true;
+          text();
+        }
+      });
+  }
+  document.addEventListener(
+    'pointerdown',
+    () => {
+      for (const p of peers.values()) if (p.blocked) play(p);
+    },
+    { passive: true },
+  );
+  function make(pid, sid) {
+    drop(pid);
+    let pc;
+    try {
+      pc = new RTCPeerConnection({ iceServers: servers, iceTransportPolicy: relayOnly ? 'relay' : 'all' });
+    } catch {
+      message('VOICE CONNECTION UNAVAILABLE');
+      return null;
+    }
+    const audio = document.createElement('audio');
+    audio.autoplay = true;
+    audio.playsInline = true;
+    audio.hidden = true;
+    document.body.append(audio);
+    const p = {
+      pid,
+      sid,
+      pc,
+      audio,
+      remote: [],
+      local: [],
+      announced: false,
+      timer: 0,
+      connected: false,
+      blocked: false,
+      chain: Promise.resolve(),
+    };
+    peers.set(pid, p);
+    for (const track of stream.getAudioTracks()) pc.addTrack(track, stream);
+    pc.onicecandidate = (e) => {
+      if (!e.candidate || !current(p)) return;
+      const candidate = e.candidate.toJSON();
+      if (p.announced) post(p, { candidate });
+      else p.local.push(candidate);
+    };
+    pc.ontrack = (e) => {
+      if (!current(p)) return;
+      audio.srcObject = e.streams[0] || new MediaStream([e.track]);
+      play(p);
+    };
+    const changed = () => {
+      if (!current(p)) return;
+      const state = pc.connectionState || pc.iceConnectionState;
+      p.connected = state === 'connected' || state === 'completed';
+      if (p.connected) clearTimeout(p.timer);
+      else if (state === 'failed') scheduleRestart(p, 1300);
+      else if (state === 'disconnected') scheduleRestart(p, 3500);
+      text();
+    };
+    pc.oniceconnectionstatechange = pc.onconnectionstatechange = changed;
+    scheduleRestart(p, 13500);
+    return p;
+  }
+  async function describe(p, offer) {
+    const { pc } = p;
+    const desc = offer ? await pc.createOffer() : await pc.createAnswer();
+    if (!current(p)) return;
+    await pc.setLocalDescription(desc);
+    if (!current(p)) return;
+    post(p, { description: pc.localDescription.toJSON() });
+    p.announced = true;
+    for (const candidate of p.local) post(p, { candidate });
+    p.local.length = 0;
+  }
+  function dial(pid) {
+    const p = make(pid, crypto.randomUUID());
+    if (!p) return;
+    p.chain = describe(p, true).catch(() => scheduleRestart(p, 1800));
+  }
+  function signal(m) {
+    const { from: pid, payload: d } = m;
+    let p = peers.get(pid);
+    // A single, deterministic offerer per pair eliminates offer glare. A fresh
+    // negotiation ID keeps delayed ICE candidates off the replacement session.
+    if (d.restart) {
+      if (id < pid && (!p || p.sid === d.sid)) dial(pid);
+      return;
+    }
+    const offer = d.description?.type === 'offer';
+    if (offer) {
+      if (id < pid || (p && p.sid === d.sid)) return;
+      p = make(pid, d.sid);
+    }
+    if (!p || (d.sid && p.sid !== d.sid)) return;
+    p.chain = p.chain
+      .then(async () => {
+        if (!current(p)) return;
+        const { pc } = p;
+        if (d.description) {
+          if (!offer && (id > pid || pc.signalingState !== 'have-local-offer')) return;
+          await pc.setRemoteDescription(d.description);
+          for (const c of p.remote) await pc.addIceCandidate(c).catch(() => {});
+          p.remote.length = 0;
+          if (offer && current(p)) await describe(p, false);
+        } else if (d.candidate) {
+          if (pc.remoteDescription) await pc.addIceCandidate(d.candidate).catch(() => {});
+          else if (p.remote.length < 64) p.remote.push(d.candidate);
+        }
+      })
+      .catch(() => scheduleRestart(p, 1800));
+  }
+  function sync() {
+    if (!stream || !servers) return;
+    for (const pid of peers.keys()) if (!canHear(pid)) drop(pid);
+    for (let i = 0; i < inbox.length; ) {
+      const msg = inbox[i];
+      if (canHear(msg.from)) {
+        inbox.splice(i, 1);
+        signal(msg);
+      } else if (performance.now() - msg.time > 2500) inbox.splice(i, 1);
+      else i++;
+    }
+    for (const other of roster) if (id < other.id && canHear(other.id) && !peers.has(other.id)) dial(other.id);
+    text();
+  }
+  return {
+    reset(newId, newScope) {
+      stop();
+      id = newId;
+      scope = newScope || 'team';
+      roster = [];
+      button.disabled = false;
+      button.title = scope === 'room' ? 'Room voice chat' : 'Team voice chat';
+    },
+    stop,
+    active: () => !!stream || requesting,
+    update(players) {
+      roster = players;
+      if (stream && servers) sync();
+    },
+    message(m) {
+      if (!stream) return;
+      if (m.type === 'ice') {
+        if (Array.isArray(m.servers) && m.servers.length)
+          setServers(m.servers, Math.max(2000, Math.min(720000, m.refreshMs || 720000)));
+      } else if (m.type === 'voice-ended') {
+        drop(m.from);
+        roster = roster.filter((p) => p.id !== m.from);
+        for (let i = inbox.length - 1; i >= 0; i--) if (inbox[i].from === m.from) inbox.splice(i, 1);
+        text();
+      } else if (m.type === 'signal') {
+        if (servers && canHear(m.from)) signal(m);
+        else if (inbox.length < 192) inbox.push({ ...m, time: performance.now() });
+      }
+    },
+  };
+}
