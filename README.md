@@ -1,8 +1,18 @@
 # COW Mobile
 
-[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.5.0
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.6.0
 
 An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The service worker downloads all three maps and the game shell for offline practice. Allow the first installation to finish before going offline.
+
+## New in 0.6.0
+
+[Character comparison](docs/operators-060.jpg) · [In-game views](docs/arena-060.jpg) · [Credits](third-party/ASSETS.md)
+
+- **Search & Destroy** works on all three maps. Alternate attack and defense for up to five rounds. Plant by standing on a clear site for three seconds without firing or reloading. Once armed, defenders have 35 seconds to complete a four-second defuse. Each player has one life per round.
+- **Frontline** uses fixed bases, four seconds of spawn protection that ends on firing, and a 40-elimination target in five minutes.
+- Public matches use rookie AI. Code rooms use regular AI. Practice defaults to rookie and lets you change difficulty. Check the scoreboard for each bot's skill and role.
+- In Last Crossing each address has a ground-floor business, interior fixtures, breakable glass and rooms above. A powered aid station restores up to 45 HP, then recharges for 30 seconds. The lighting pass captures fixed geometry at map load. It excludes moving doors, people and the ferry.
+- Tap Settings to adjust lobby music or game sound, or play a test tone. The meter checks whether the browser produced a signal. Physical speakers and Bluetooth routing need a listening test.
 
 ## Last Crossing
 
@@ -19,7 +29,7 @@ All 22 waterfront buildings across the 125 × 144 metre island have open entranc
 - **Multiplayer** joins a public room for the selected arena and rules. Select **New** and **Share** to create an unlisted room link for friends. Anyone with the link or a matching code, map and rules can join. Select **Public** to return. District rooms accept 24 players and fill to at least six per side with AI. The other modes accept ten and fill to three per side. AI is labeled separately.
 - **Practice** runs 6 v 6 in District or 3 v 3 in other modes on-device with three bot skill settings. The practice clock stops from the pause menu. Online rounds continue.
 - **Team engagement** ends at 30 eliminations or four minutes. **Sector control** awards a point per second to the side holding the center alone. The first to 60 points wins, with the higher score deciding a timeout.
-- **Arsenal** rotates your weapon with each elimination. **Tag confirmed** scores by collecting enemy tags, and lets you deny your own team's tags. **Patrol** moves the active sector every 40 seconds. **Precision** locks everyone to the Tern. These four modes plus Team engagement and Sector control play on Harbor Nine and White Meridian.
+- **Arsenal** rotates your weapon with each elimination. **Tag confirmed** scores by collecting enemy tags, and lets you deny your own team's tags. **Hardpoint** moves the active sector every 40 seconds. **Sniper only** locks everyone to the Tern. These four modes plus Team engagement and Sector control play on Harbor Nine and White Meridian.
 - **Build** opens the Gunsmith with three presets per weapon. Change stock, barrel, magazine, muzzle, optic, grip and finish in a rotating 3D preview. Select the reticle color and shape. Save and equip a preset before deploying. Import or share a code to copy a setup. The server derives the gameplay attributes from the selected parts. **Settings** adjusts ADS sensitivity independently. On touch, Fire automatically aims by default and Hip preserves the wider field of view. Disable automatic aim in Settings for manual ADS.
 - **Standings** displays the top 25 and your personal rank. Finish a public round with at least 20 seconds active against a human opponent and an elimination between active humans. AI eliminations, private rounds, practice and duplicate browser opponents are excluded. Total eligible eliminations determine placement, followed by wins and fewer games. The public tag belongs to this browser. Clearing storage loses access to the tag. Server records use a hashed random identifier and persist separately from the local Career.
 - **Career** records completed online matches on this browser only. The result screen lists MVP and top three, with points for objective play. Clearing web data clears this local progression.
@@ -74,3 +84,15 @@ node scripts/deploy.mjs
 ```
 
 See [asset credits](third-party/ASSETS.md) and the repository license.
+
+## District lighting and device tests
+
+Each of the 22 buildings has at least one shootable electrical cabinet. A shot to its panel cuts the building's power, including exterior lamps, for everyone in the round. The electrical panel still stops shots. Daylight and brief local muzzle lighting give players a way to read the room. These circuits reset with the other damage at the start of a round.
+
+[Check performance on this device](https://cow-mobile.tituspainework.workers.dev/?check=iphone) opens a choice of a 60-second test and a full District practice round. Play normally with 23 simulated opponents and allies. This puts the entire simulation on the same device, which differs from online play. The report compares the first and last ten seconds, average frame rate, long frames, the 95th percentile of frame intervals, and touch-handler to draw-submission time. It excludes pauses and background time. Touch samples do not include the touchscreen, browser dispatch delay or display scanout. No report is sent to the server. Use Copy results to save or share it manually.
+
+### Renderer captures from 0.5.1
+
+These are real frames rendered from scripted camera positions in desktop Chromium with the HUD hidden. The upper row shows power on and off. The lower row shows a shot in the dark and a roof view. [View the interior](docs/district-interior.jpg) or [look across the district](docs/district-roof.jpg) at the captured resolution.
+
+![Indoor lighting and the view over the ferry terminal](docs/district-lighting.jpg)

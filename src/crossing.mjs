@@ -138,7 +138,7 @@ export function buildQuay({ scene, map, rn, box, wall, face, beam, lights, floor
   box(-84.19, 1.31, 0, 0.067, 0.08, 144, iron);
   // Covered ferry concourse with arched clerestories and an open grab rail.
   for (const [x, z, w, d, h, kind] of map.blocks) {
-    if (kind === 'shutter') continue;
+    if (kind === 'shutter' || (kind === 'barrier' && Math.min(w, d) <= 1.4 && x < -18)) continue;
     const side = Math.sign(z) || 1;
     if (kind === 'warehouse') {
       continue;
@@ -473,10 +473,10 @@ function setupMotion(scene, floor, photo, box, beam, sign, batches) {
     boat,
     sync(zone, district = false) {
       if (!zone?.shutters) return;
-      lastPhase = zone.phase;
+      lastPhase = zone.phase ?? 0;
       elapsed = district
         ? ((zone.phase * 80 + 80 - zone.remaining) * 300) / 480
-        : zone.phase * 100 + 100 - zone.remaining;
+        : lastPhase * 100 + 100 - (zone.remaining ?? 100);
       for (let i = 0; i < 2; i++) {
         const gate = gates[i];
         const wasShut = gate.mat.uniforms.health.value > 0;

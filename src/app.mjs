@@ -1,3 +1,4 @@
+import { installTest } from './device.mjs';
 import { createRankings } from './rankings.mjs';
 import { stats } from './armory.mjs';
 import { BUILDINGS, CITY } from './interiors.mjs';
@@ -34,6 +35,7 @@ let prefs = {
   autoADS: get('autoADS', true),
   reduced: get('reduced', false),
   sfx: get('sfx', true),
+  music: get('music', 0.45),
   invert: get('invert', false),
   assist: get('assist', true),
   stats: get('stats', false),
@@ -53,12 +55,15 @@ const modes = {
   control: ['Sector control', 'Hold the center · First to 60'],
   engagement: ['Team engagement', 'First to 30 eliminations'],
   arsenal: ['Arsenal', 'A new weapon after every kill · First team to 30'],
-  precision: ['Precision', 'Marksman rifles · First team to 25'],
-  patrol: ['Patrol', 'Hold a moving sector · Shifts every 40s · First to 75'],
+  sabotage: ['Search & Destroy', 'One life · Plant or defuse at A or B · First to 3 rounds'],
+  frontline: ['Frontline', 'Fixed bases · 4s protection until firing · First to 40'],
+  precision: ['Sniper only', 'Tern M7 only · First team to 25'],
+  patrol: ['Hardpoint', 'Hold a moving sector · Shifts every 40s · First to 75'],
   confirmed: ['Tag confirmed', 'Collect enemy tags · Deny your own · First to 20'],
 };
-const inCity = (r) => r === 'district' || r === 'crossing';
-const hasZone = () => inCity(rule) || rule === 'control' || rule === 'patrol';
+const anyMap = (r) => r === 'sabotage' || r === 'frontline';
+const cityCampaign = (r) => r === 'district' || r === 'crossing';
+const hasZone = () => cityCampaign(rule) || rule === 'control' || rule === 'patrol';
 const drags = new Map();
 let chatOpen = false,
   manualAim = false,
@@ -155,20 +160,21 @@ let urlParams = new URLSearchParams(location.search);
 if (/^[A-Z0-9]{4,10}$/.test(urlParams.get('room') || '')) $('room').value = urlParams.get('room');
 if (Object.hasOwn(modes, urlParams.get('rule'))) $('rules').value = urlParams.get('rule');
 if (Object.hasOwn(MAPS, urlParams.get('map'))) $('arena').value = urlParams.get('map');
-else if (!inCity($('rules').value)) $('arena').value = 'harbor';
+else if (!cityCampaign($('rules').value) && !anyMap($('rules').value)) $('arena').value = 'harbor';
 function syncMode(from) {
+  if (anyMap($('rules').value)) return;
   if (from === 'rules') {
-    if (inCity($('rules').value)) $('arena').value = 'crossing';
+    if (cityCampaign($('rules').value)) $('arena').value = 'crossing';
     else if ($('arena').value === 'crossing') $('arena').value = 'harbor';
   } else {
     if ($('arena').value === 'crossing') {
-      if (!inCity($('rules').value)) $('rules').value = 'district';
-    } else if (inCity($('rules').value)) $('rules').value = 'engagement';
+      if (!cityCampaign($('rules').value) && !anyMap($('rules').value)) $('rules').value = 'district';
+    } else if (cityCampaign($('rules').value)) $('rules').value = 'engagement';
   }
 }
 syncMode('arena');
 if (Object.hasOwn(WEAPONS, get('weapon', 'VELA'))) $('kit').value = get('weapon', 'VELA');
-$('difficulty').value = get('difficulty', 'regular');
+$('difficulty').value = get('practiceSkill', 'rookie');
 function menuChange() {
   mapName = $('arena').value;
   rule = $('rules').value;
@@ -196,10 +202,10 @@ function menuChange() {
     mode === 'offline'
       ? (rule === 'district' ? '6 v 6' : '3 v 3') + '   /   Offline practice'
       : rule === 'district'
-        ? (pub ? 'Public' : 'Code room') + ' · Squad voice · Bots fill in'
+        ? (pub ? 'Public' : 'Code room') + ' · Squad voice · ' + (pub ? 'Rookie AI' : 'Regular AI')
         : pub
-          ? 'Public · Team voice · Bots fill in'
-          : 'Code room · Room voice · Bots fill in',
+          ? 'Public · Team voice · Rookie AI'
+          : 'Code room · Room voice · Regular AI',
   );
   setText('menuStatus', '');
   preload(mapName);
@@ -260,20 +266,64 @@ $('safe').onclick = () => {
   $('reduced').checked = true;
   $('safe').textContent = 'Reduced effects enabled';
 };
+let beforeTest = null;
+const deviceTest = installTest({
+  version: VERSION,
+  quality: () => prefs.quality,
+  start() {
+    if (running) return;
+    beforeTest = { mode, map: mapName, rule };
+    $('arena').value = 'crossing';
+    $('rules').value = 'district';
+    mode = 'offline';
+    menuChange();
+    audio.init(prefs.sfx);
+    start();
+  },
+  finish() {
+    leave();
+  },
+});
+function checkInvite() {
+  if (urlParams.get('check') === 'iphone') deviceTest.ask();
+}
 $('accept').onclick = () => {
   if (!$('age').checked) return;
   set('ageConfirmed', true);
+  audio.menu(prefs.sfx);
   show('warning', false);
   show('menu');
   menuChange();
+  checkInvite();
+};
+$('music').value = String(prefs.music);
+audio.music(prefs.music);
+$('music').oninput = () => audio.music(+$('music').value);
+$('testSound').onclick = async () => {
+  $('testSound').disabled = true;
+  setText('soundResult', 'Playing…');
+  let playing = false;
+  try {
+    playing = await audio.test();
+  } catch {}
+  setText(
+    'soundResult',
+    playing
+      ? 'Tone sent. If silent, check media volume and audio output.'
+      : 'Audio unavailable. Tap again to retry.',
+  );
+  $('testSound').disabled = false;
 };
 if (get('ageConfirmed', false)) {
+  audio.menu(prefs.sfx);
   show('warning', false);
   show('menu');
   menuChange();
+  checkInvite();
 }
 function settings() {
   show('checkVoice', !running);
+  show('phoneCheck', !running);
   resetInput();
   show('settingsPanel');
   document.exitPointerLock?.();
@@ -288,6 +338,7 @@ $('closeSettings').onclick = () => {
     autoADS: $('autoADS').checked,
     reduced: $('reduced').checked,
     sfx: $('sfx').checked,
+    music: +$('music').value,
     invert: $('gyro').checked,
     assist: $('assist').checked,
     stats: $('stats').checked,
@@ -297,7 +348,8 @@ $('closeSettings').onclick = () => {
   world?.setQuality(prefs.quality);
   show('perf', prefs.stats);
   show('settingsPanel', false);
-  audio.init(prefs.sfx);
+  if (!running) audio.menu(prefs.sfx);
+  else if (!paused) audio.init(prefs.sfx);
 };
 $('play').onclick = () => {
   if (!$('warning').classList.contains('hidden') || running) return;
@@ -361,7 +413,7 @@ function start() {
   let name = $('name').value.trim().slice(0, 18) || 'Operator';
   set('name', name);
   if (!$('kit').disabled) set('weapon', weapon);
-  set('difficulty', $('difficulty').value);
+  if (mode === 'offline') set('practiceSkill', $('difficulty').value);
   running = true;
   paused = false;
   gameActive = false;
@@ -377,6 +429,7 @@ function start() {
   show('perf', prefs.stats);
   show('voice', mode === 'online');
   show('chatButton', mode === 'online');
+  show('location', !deviceTest.active());
   setText('location', MAPS[mapName].name.toUpperCase());
   setText('net', mode === 'online' ? 'CONNECTING' : 'PRACTICE');
   $('voice').disabled = true;
@@ -386,6 +439,11 @@ function start() {
   renderFeed();
   setText('confirm', '');
   setText('matchMode', modes[rule][0].toUpperCase());
+  $('timer').classList.remove('armed');
+  $('hud').classList.remove('legPause');
+  $('objective').style.setProperty('--action', '0%');
+  setText('side0', 'COBALT');
+  setText('side1', 'EMBER');
   setText('zoneStatus', '');
   $('tags').replaceChildren();
   show('desktopHint', true);
@@ -426,6 +484,7 @@ function start() {
         };
         offlineWorker.postMessage({
           type: 'start',
+          stress: deviceTest.active(),
           name,
           map: mapName,
           weapon,
@@ -442,13 +501,21 @@ function start() {
   });
 }
 function leave(message = '') {
+  if (beforeTest) {
+    mode = beforeTest.mode;
+    $('rules').value = beforeTest.rule;
+    $('arena').value = beforeTest.map;
+    beforeTest = null;
+    deviceTest.reset();
+    menuChange();
+  }
   session++;
   clearInterval(inputTimer);
   running = false;
   gameActive = false;
   paused = false;
   transport.stop();
-  audio.stop();
+  audio.menu(prefs.sfx);
   offlineWorker?.terminate();
   offlineWorker = null;
   players = [];
@@ -477,6 +544,7 @@ $('world').addEventListener('webglcontextrestored', () => {
 });
 function receive(s) {
   if (!s || s.tick < lastTick || !running) return;
+  const enteringPause = s.zone?.pause > 0 && !roundState?.zone?.pause;
   const prev = me,
     now = performance.now();
   lastTick = s.tick;
@@ -486,14 +554,20 @@ function receive(s) {
   layout = matchMap(mapName, s.zone);
   world.zoneState(s.zone);
   world.drops(s.drops || []);
-  if (inCity(rule) || rule === 'patrol') {
+  if (cityCampaign(rule) || rule === 'patrol') {
     const z = s.zone;
-    if (inCity(rule))
+    if (cityCampaign(rule))
       setText('matchMode', 'STAGE ' + (z.phase + 1) + (rule === 'district' ? ' / 6' : ' / 3'));
     const state = z.contested ? 'Contested' : z.owner === 0 ? 'Cobalt' : z.owner === 1 ? 'Ember' : 'Secure';
     setText(
       'zoneStatus',
-      state + ' · ' + z.name + ' · ' + Math.ceil(z.remaining) + 's' + (inCity(rule) ? ' · ×' + z.weight : ''),
+      state +
+        ' · ' +
+        z.name +
+        ' · ' +
+        Math.ceil(z.remaining) +
+        's' +
+        (cityCampaign(rule) ? ' · ×' + z.weight : ''),
     );
     $('objective').dataset.owner = z.contested ? 'both' : String(z.owner);
   } else $('objective').dataset.owner = '-1';
@@ -510,6 +584,27 @@ function receive(s) {
     );
   me = players.find((p) => p.id === id);
   if (!me) return;
+  if (rule === 'sabotage') {
+    const z = s.zone,
+      armed = z.planted >= 0,
+      attack = z.attack === me.team;
+    setText('side0', 'COBALT · ' + z.alive[0]);
+    setText('side1', 'EMBER · ' + z.alive[1]);
+    setText(
+      'matchMode',
+      'R' + z.leg + ' · ' + (z.pause ? 'NEXT' : armed ? 'ARMED' : attack ? 'ATTACK' : 'DEFEND'),
+    );
+    $('timer').classList.toggle('armed', armed && !z.pause && !s.finished);
+    $('hud').classList.toggle('legPause', z.pause > 0);
+    $('objective').style.setProperty('--action', Math.round(z.progress * 100) + '%');
+    $('objective').dataset.owner = z.contested ? 'both' : String(armed ? z.attack : -1);
+    if (enteringPause) {
+      resetInput();
+      pending = [];
+      localShots = [];
+      hitTime = 0;
+    }
+  }
   const receipt = (s.matchId || session) + ':' + s.round;
   if (s.finished > 0) {
     if (completed !== receipt) {
@@ -551,7 +646,13 @@ function receive(s) {
     injuryUntil = hitUntil = hitTime = 0;
     if (watch) setText('watchName', watch.name + (watch.bot ? ' · AI' : ''));
   }
-  if (watch) setText('watchTime', 'Spectating · Redeploy in ' + Math.ceil(me.dead) + 's');
+  if (watch)
+    setText(
+      'watchTime',
+      rule === 'sabotage'
+        ? 'Spectating · One life per round'
+        : 'Spectating · Redeploy in ' + Math.ceil(me.dead) + 's',
+    );
   const viewer = watch || me;
   if (world.gear.id !== viewer.weapon || world.gear.build !== viewer.build)
     equip(world, viewer.weapon, viewer.build);
@@ -605,6 +706,8 @@ function receive(s) {
   }
   lastHp = me.hp;
   for (const e of s.events || []) {
+    if (e.type === 'plant' || e.type === 'defuse' || e.type === 'detonate' || e.type === 'aid')
+      audio.structure(e, viewer);
     if (e.type === 'shot') {
       let mine = e.id === id,
         predictedShot = mine && localShots.length && now - localShots[0] < 1200;
@@ -624,6 +727,18 @@ function receive(s) {
       if (e.hit === id) {
         const theta = Math.atan2(e.x - me.x, me.z - e.z) + inp.yaw;
         $('bearing').style.transform = 'rotate(' + theta + 'rad)';
+      }
+    } else if (e.type === 'aid' && e.id === id) {
+      hitTime = now + 1300;
+      setText('confirm', 'FIRST AID   +' + e.hp + ' HP');
+    } else if (e.type === 'plant') {
+      hitTime = now + 1400;
+      setText('confirm', 'CHARGE ARMED AT ' + e.name);
+    } else if (e.type === 'outage') {
+      audio.structure(e, viewer);
+      if (e.id === id || Math.hypot(e.x - viewer.x, e.z - viewer.z) < 7) {
+        hitTime = now + 1040;
+        setText('confirm', 'POWER CUT');
       }
     } else if (e.type === 'pickup' && e.id === id) {
       hitTime = now + 970;
@@ -671,7 +786,7 @@ function receive(s) {
   if (swapped) localShots = [];
   setText('s0', s.score[0]);
   setText('s1', s.score[1]);
-  let time = Math.ceil(s.time);
+  let time = Math.ceil(s.zone?.pause || s.time);
   setText('timer', String(Math.floor(time / 60)).padStart(2, '0') + ':' + String(time % 60).padStart(2, '0'));
   setText('hp', Math.ceil(me.hp));
   $('hpbar').style.width = me.hp + '%';
@@ -700,7 +815,24 @@ function receive(s) {
       ? live + ' LIVE · ' + bots + ' AI · ' + (ping ? ping + 'ms' : '…')
       : 'PRACTICE · ' + bots + ' AI',
   );
-  setText('notice', !s.finished && !watch && me.hp <= 0 ? 'REDEPLOY IN ' + Math.ceil(me.dead) : '');
+  let notice = '';
+  if (!s.finished && s.zone?.pause) {
+    const reasons = {
+      detonated: 'Charge detonated',
+      defused: 'Charge defused',
+      eliminated: 'Team eliminated',
+      timeout: 'Time expired',
+    };
+    notice =
+      (s.zone.winner === me.team ? 'ROUND WON' : 'ROUND LOST') +
+      '\n' +
+      reasons[s.zone.reason] +
+      ' · Switch sides in ' +
+      Math.ceil(s.zone.pause) +
+      's';
+  } else if (!s.finished && !watch && me.hp <= 0)
+    notice = rule === 'sabotage' ? 'WAITING FOR NEXT ROUND' : 'REDEPLOY IN ' + Math.ceil(me.dead);
+  setText('notice', notice);
   if (!$('scorePanel').classList.contains('hidden')) renderScore();
 }
 let mapAt = 0;
@@ -711,15 +843,15 @@ function miniMap(now) {
     c = canvas.getContext('2d');
   let w = canvas.width,
     h = canvas.height,
-    s = w / (inCity(rule) ? CITY.maxZ - CITY.minZ + 4 : 84);
-  const cx = inCity(rule) ? (CITY.maxX + CITY.minX) * 0.5 : 0;
+    s = w / (mapName === 'crossing' ? CITY.maxZ - CITY.minZ + 4 : 84);
+  const cx = mapName === 'crossing' ? (CITY.maxX + CITY.minX) * 0.5 : 0;
   const xy = (x, z) => [w * 0.5 + (x - cx) * s, h * 0.5 + z * s];
   c.clearRect(0, 0, w, h);
   c.fillStyle = '#102223bc';
   c.fillRect(0, 0, w, h);
   c.strokeStyle = '#91a49b70';
   c.strokeRect(1, 1, w - 2, h - 2);
-  if (inCity(rule)) {
+  if (mapName === 'crossing') {
     c.fillStyle = '#50645f';
     const [cx, cz] = xy(CITY.minX, CITY.minZ);
     c.fillRect(cx, cz, (CITY.maxX - CITY.minX) * s, (CITY.maxZ - CITY.minZ) * s);
@@ -733,7 +865,7 @@ function miniMap(now) {
   }
   c.fillStyle = '#75857f8f';
   for (const [x, z, a, b, , kind] of layout.blocks) {
-    if (kind === 'warehouse' && inCity(rule)) continue;
+    if (kind === 'warehouse' && mapName === 'crossing') continue;
     let [u, v] = xy(x - a / 2, z - b / 2);
     c.fillRect(u, v, a * s, b * s);
   }
@@ -748,13 +880,15 @@ function miniMap(now) {
     c.fillStyle = c.strokeStyle + '55';
     c.fill();
     c.lineWidth = 1;
-    if (inCity(rule))
-      for (let i = 0; i < 2; i++)
-        if (z.shutters[i] > 0) {
-          const [x, y] = xy(i ? 10 : -10, 0);
-          c.fillStyle = '#ffa44b';
-          c.fillRect(x - 2.5, y - 6, 5, 12);
-        }
+  }
+  if (mapName === 'crossing') {
+    const z = roundState.zone;
+    for (let i = 0; i < 2; i++)
+      if (z.shutters[i] > 0) {
+        const [x, y] = xy(i ? 10 : -10, 0);
+        c.fillStyle = '#ffa44b';
+        c.fillRect(x - 2.5, y - 6, 5, 12);
+      }
   }
   if (rule === 'confirmed')
     for (const tag of roundState.drops || []) {
@@ -769,6 +903,26 @@ function miniMap(now) {
     c.beginPath();
     c.arc(x, z, 4.8, 0, Math.PI * 2);
     c.fill();
+  }
+  if (rule === 'sabotage') {
+    const z = roundState.zone;
+    c.save();
+    c.font = 'bold 23px Barlow, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    z.sites.forEach((site, i) => {
+      if (z.planted >= 0 && z.planted !== i) return;
+      const [x, y] = xy(site.x, site.z);
+      c.fillStyle = z.planted === i ? '#ff8358' : '#ffda80';
+      c.beginPath();
+      c.arc(x, y, Math.max(5, site.radius * s), 0, 2 * Math.PI);
+      c.fill();
+      c.strokeStyle = '#0a1825';
+      c.lineWidth = 4;
+      c.strokeText(site.name, x, y - 14);
+      c.fillText(site.name, x, y - 14);
+    });
+    c.restore();
   }
   const origin = watched || predicted || me;
   let [x, z] = xy(origin.x, origin.z);
@@ -804,9 +958,9 @@ function renderFeed() {
 function renderScore() {
   const list = $('scoreList'),
     voice = mode === 'online',
-    showHeld = hasZone() || rule === 'confirmed';
+    showHeld = hasZone() || rule === 'confirmed' || rule === 'sabotage';
   const header = ['OPERATOR', 'K', 'D'];
-  if (showHeld) header.push(rule === 'confirmed' ? 'TAG / D' : 'HELD');
+  if (showHeld) header.push(rule === 'confirmed' ? 'TAG / D' : rule === 'sabotage' ? 'SITE' : 'HELD');
   if (voice) header.push('VOICE');
   list.style.setProperty(
     '--cols',
@@ -857,7 +1011,14 @@ function renderScore() {
     }
     rows.delete(p.id);
     const cells = [
-      p.name + (p.id === id ? ' (YOU)' : p.bot ? ' · AI' : p.disconnected ? ' · Away' : ''),
+      p.name +
+        (p.id === id
+          ? ' (YOU)'
+          : p.bot
+            ? ' · AI ' + (p.skill ?? '') + ' ' + (p.archetype ?? '')
+            : p.disconnected
+              ? ' · Away'
+              : ''),
       p.kills,
       p.deaths,
     ];
@@ -875,6 +1036,7 @@ const active = () =>
   gameActive &&
   !chatOpen &&
   !roundState?.finished &&
+  !roundState?.zone?.pause &&
   !paused &&
   closed('scorePanel') &&
   closed('settingsPanel');
@@ -892,6 +1054,7 @@ function togglePause() {
     show('scorePanel', false);
     return;
   }
+  deviceTest.pause();
   paused = !paused;
   offlineWorker?.postMessage({ type: 'pause', value: paused });
   resetInput();
@@ -991,6 +1154,8 @@ document.addEventListener('visibilitychange', () => {
   } else {
     last = fpsAt = performance.now();
     frames = 0;
+    if (!running && $('warning').classList.contains('hidden')) audio.menu(prefs.sfx);
+    else if (running && !paused) audio.init(prefs.sfx);
   }
 });
 function triggerState() {
@@ -1071,6 +1236,7 @@ let joy = null,
 const pad = $('pad'),
   joyEl = $('joystick');
 function joystick(e) {
+  deviceTest.touch();
   let dx = e.clientX - ox,
     dy = e.clientY - oy,
     l = Math.hypot(dx, dy),
@@ -1117,6 +1283,7 @@ function dragTarget(action) {
   el.onpointerdown = (e) => {
     e.preventDefault();
     if (!active() || !me || me.hp <= 0 || drags.has(e.pointerId)) return;
+    deviceTest.touch();
     drags.set(e.pointerId, { action, t: e.timeStamp, x: e.clientX, y: e.clientY });
     el.setPointerCapture(e.pointerId);
     if (action === 'fire' || action === 'hip') startFire();
@@ -1131,6 +1298,7 @@ function dragTarget(action) {
   el.onpointermove = (e) => {
     const p = drags.get(e.pointerId);
     if (!p || p.action !== action) return;
+    deviceTest.touch();
     const dx = e.clientX - p.x,
       dy = e.clientY - p.y;
     if (dx || dy) look(dx, dy, true, e.timeStamp - p.t);
@@ -1248,7 +1416,55 @@ function markers(view) {
       if (!ally && centered) assistScale = 0.68;
       if (ally || centered || d < 13) label(x, y, z, ally ? '◆ ' + p.name : '◆', ally ? 'ally' : 'foe');
     }
-    if (hasZone() && !roundState.finished) {
+    if (rule === 'sabotage' && !roundState.finished && !roundState.zone.pause) {
+      const z = roundState.zone,
+        armed = z.planted >= 0,
+        attack = z.attack === me.team;
+      let goal = z.site >= 0 ? z.sites[z.site] : null;
+      let best = Infinity;
+      for (const [i, site] of z.sites.entries()) {
+        if (armed && i !== z.planted) continue;
+        const d = Math.hypot(site.x - view.x, site.z - view.z);
+        if (z.site < 0 && d < best) {
+          goal = site;
+          best = d;
+        }
+        if (d > site.radius)
+          label(
+            site.x,
+            2.9,
+            site.z,
+            site.name + ' · ' + Math.ceil(d) + ' m',
+            armed ? 'sector armedSite' : 'sector site',
+          );
+      }
+      const dx = goal.x - view.x,
+        dz = goal.z - view.z,
+        d = Math.hypot(dx, dz);
+      const inside = d <= goal.radius && Math.abs(view.y) <= 1.2;
+      setText('range', goal.name + (inside ? ' · ON SITE' : ' · ' + Math.ceil(d) + ' m'));
+      show('direction', !inside);
+      $('direction').style.transform = 'rotate(' + (Math.atan2(dx, -dz) + (watched?.yaw ?? inp.yaw)) + 'rad)';
+      let prompt = armed
+        ? attack
+          ? 'Guard the charge'
+          : 'Defuse · Stand in ring 4s'
+        : attack
+          ? 'Plant · Stand in ring 3s'
+          : 'Defend A and B';
+      if (z.actor) {
+        const own = z.actor === view.id;
+        const friendly = attack !== armed;
+        prompt =
+          (own ? '' : friendly ? 'Ally ' : 'Enemy ') +
+          (armed ? 'defusing' : 'planting') +
+          ' · ' +
+          Math.floor(z.progress * 100) +
+          '%';
+      } else if (z.contested) prompt = 'Contested · Clear the ring';
+      else if (inside && attack !== armed) prompt = 'Stay inside · Hold fire';
+      setText('zoneStatus', prompt);
+    } else if (hasZone() && !roundState.finished) {
       const zone = roundState.zone,
         dx = (zone.x || 0) - view.x,
         dz = (zone.z || 0) - view.z,
@@ -1259,7 +1475,10 @@ function markers(view) {
       $('direction').style.transform = 'rotate(' + (Math.atan2(dx, -dz) + (watched?.yaw ?? inp.yaw)) + 'rad)';
     }
   }
-  show('objective', view.hp > 0 && hasZone() && !roundState.finished);
+  show(
+    'objective',
+    view.hp > 0 && (hasZone() || rule === 'sabotage') && !roundState.zone.pause && !roundState.finished,
+  );
   while (root.children.length > n) root.lastChild.remove();
 }
 function frame(now) {
@@ -1280,8 +1499,13 @@ function frame(now) {
   }
   sample();
   while (localShots.length && now - localShots[0] > Math.min(1100, 220 + ping * 1.3)) localShots.shift();
-  if (inp.fire) feedback(now);
-  if (predicted && me.hp > 0 && active() && !roundState.finished) move(predicted, inp, layout, dt);
+  world.packetAge = Math.max(0, now - netAt) * 0.001;
+  const interrupted = mode === 'online' && world.packetAge > 0.28;
+  if (interrupted && world.packetAge < 4.9)
+    setText('net', 'SIGNAL DELAY  ·  ' + Math.round(world.packetAge * 1000) + 'ms');
+  if (!interrupted && inp.fire) feedback(now);
+  if (!interrupted && predicted && me.hp > 0 && active() && !roundState.finished)
+    move(predicted, inp, layout, dt);
   const view = predicted || me;
   if (watch) {
     const alpha = 1 - Math.exp(-22 * dt);
@@ -1295,7 +1519,7 @@ function frame(now) {
     command = watch ? watchInput : inp;
   world.draw(dt, lens, players, command, true, prefs.reduced);
   audio.update(dt, lens, command, mapName, !paused);
-  audio.battle(lens, players, inCity(rule) ? roundState.zone : null);
+  audio.battle(lens, players, mapName === 'crossing' ? roundState.zone : null);
   if (tutorialEnds && (now > tutorialEnds || inp.fire || inp.aim || view.hp < 100)) {
     tutorialEnds = 0;
     show('firstMove', false);
@@ -1319,6 +1543,7 @@ function frame(now) {
   renderFeed();
   miniMap(now);
   markers(lens);
+  if (deviceTest.active()) deviceTest.sample(now, roundState.finished > 0);
 }
 requestAnimationFrame(frame);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

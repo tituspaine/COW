@@ -1,5 +1,6 @@
 import { cleanBuilds, stats } from './armory.mjs';
 import {
+  AID,
   CITY,
   BUILDINGS,
   LEVEL,
@@ -9,7 +10,7 @@ import {
   moveIndoors,
   interiorRay,
 } from './interiors.mjs';
-export const VERSION = '0.5.0';
+export const VERSION = '0.6.0';
 export const TICK = 1 / 20,
   LIMIT = 41,
   RADIUS = 0.39,
@@ -64,7 +65,23 @@ export const DISTRICT = [
 ];
 const stages = (rule) => (rule === 'district' ? DISTRICT : CROSSING);
 const stageTime = (rule) => (rule === 'district' ? 80 : 100);
-const roundTime = (name, rule) => (name === 'crossing' ? stages(rule).length * stageTime(rule) : ROUND);
+export const SABOTAGE_SITES = [
+  { name: 'A', x: -19, z: 0, radius: 3.5 },
+  { name: 'B', x: 19, z: 0, radius: 3.5 },
+];
+const SEARCH_TIME = 90,
+  FUSE = 35,
+  PLANT_TIME = 3,
+  DEFUSE_TIME = 4;
+const cityCampaign = (rule) => rule === 'crossing' || rule === 'district';
+const roundTime = (name, rule) =>
+  rule === 'sabotage'
+    ? SEARCH_TIME
+    : rule === 'frontline'
+      ? 300
+      : name === 'crossing'
+        ? stages(rule).length * stageTime(rule)
+        : ROUND;
 const STANDARD_BOUNDS = Object.freeze({ minX: -LIMIT, maxX: LIMIT, minZ: -LIMIT, maxZ: LIMIT });
 const SHUTTER_HP = 145;
 export const MAPS = {
@@ -215,11 +232,11 @@ const PATROL = [
   { name: 'West', x: -20 },
   { name: 'East', x: 20 },
 ];
-function firstZone(crossing, rule) {
+function firstZone(crossing, rule, leg = 1) {
   if (!crossing && rule === 'patrol')
     return { ...PATROL[0], z: 0, radius: 5.5, phase: 0, remaining: 40, owner: -1, contested: false };
   const neutral = { owner: -1, contested: false };
-  return crossing
+  const zone = crossing
     ? {
         ...neutral,
         ...stages(rule)[0],
@@ -229,8 +246,25 @@ function firstZone(crossing, rule) {
         shutters: [SHUTTER_HP, SHUTTER_HP],
         wins: [],
         broken: [],
+        powerOff: 0,
+        aidMask: 0,
       }
     : neutral;
+  if (rule === 'sabotage')
+    Object.assign(zone, {
+      sites: SABOTAGE_SITES.map((s) => ({ ...s })),
+      leg,
+      attack: (leg - 1) % 2,
+      planted: -1,
+      site: -1,
+      actor: null,
+      progress: 0,
+      alive: [0, 0],
+      pause: 0,
+      winner: -1,
+      reason: '',
+    });
+  return zone;
 }
 export const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 export const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -482,11 +516,35 @@ const SPAWNS = [
   [-32, 36],
   [33, 37],
 ];
-const DIFFICULTY = {
-  rookie: { reaction: 0.64, scatter: 1.42, damage: 0.54 },
-  regular: { reaction: 0.41, scatter: 1, damage: 0.68 },
-  veteran: { reaction: 0.23, scatter: 0.65, damage: 0.84 },
-};
+const DIFFICULTY = { rookie: [9, 22], regular: [39, 58], veteran: [69, 86] };
+const ARCHETYPES = [
+  { name: 'Assault', weapon: 'VELA', distance: 9, strafe: 0.59, burst: 1.04 },
+  { name: 'Scout', weapon: 'ARK', distance: 6, strafe: 0.82, burst: 0.92 },
+  { name: 'Anchor', weapon: 'TERN', distance: 21, strafe: 0.24, burst: 0.87 },
+  { name: 'Support', weapon: 'VELA', distance: 15, strafe: 0.42, burst: 1.23 },
+];
+// Distribute ability across a bounded range with a staggered sequence. A
+// roster change never rerolls the skill or temperament of an existing bot.
+function botProfile(m) {
+  const index = m.aiSerial++,
+    role = ARCHETYPES[index % ARCHETYPES.length];
+  const [low, high] = DIFFICULTY[m.difficulty];
+  const skill = Math.round(low + (high - low) * ((m.aiSeed + index * 0.61803398875) % 1));
+  const rank = skill / 100;
+  return {
+    ...role,
+    skill,
+    reaction: 1.01 - 0.8 * rank,
+    scatter: 1.97 - 1.59 * rank,
+    damage: 0.29 + 0.64 * rank,
+    turn: 2.48 + rank * 1.78,
+    interval: 0.214 - 0.106 * rank,
+    range: 27 + 16 * rank,
+  };
+}
+function botGrace(m, p) {
+  return !p.bot && p.lastShot < p.joinedAt && m.tick < p.safeUntil;
+}
 export function createMatch(
   mapName = 'harbor',
   mode = 'team',
@@ -501,15 +559,21 @@ export function createMatch(
     drops: [],
     dropSerial: 0,
     damageToFixtures: new Map(),
+    aidTimers: new Map(),
     mode: district && mode === 'solo' ? 'offline' : mode,
+    aiSeed: Math.random(),
+    aiSerial: 0,
+    locked: false,
     rule:
-      mapName === 'crossing'
-        ? district
-          ? 'district'
-          : 'crossing'
-        : ['control', 'arsenal', 'confirmed', 'patrol', 'precision'].includes(rule)
-          ? rule
-          : 'engagement',
+      rule === 'sabotage' || rule === 'frontline'
+        ? rule
+        : mapName === 'crossing'
+          ? district
+            ? 'district'
+            : 'crossing'
+          : ['control', 'arsenal', 'confirmed', 'patrol', 'precision'].includes(rule)
+            ? rule
+            : 'engagement',
     difficulty: validKey(DIFFICULTY, difficulty) ? difficulty : 'regular',
     zone: firstZone(mapName === 'crossing', rule),
     botCount: district ? clamp(Math.floor(finite(bots)), 11, 23) : clamp(Math.floor(finite(bots)), 0, 9),
@@ -553,14 +617,24 @@ export function addPlayer(m, id, name, weapon = 'VELA', bot = false, preferredTe
     confirms: 0,
     denies: 0,
     voice: false,
+    profile: bot ? botProfile(m) : null,
+    joinedAt: m.tick,
+    safeUntil: m.tick + (m.difficulty === 'rookie' ? 200 : m.mode === 'team' ? 120 : 0),
     seq: 0,
     lastInput: 0,
     ai: Math.random(),
     life: 0,
-    role: m.botSerial % 3,
+    role: bot ? counts[team] % 3 : 0,
   };
   m.players.set(id, p);
   respawn(m, p);
+  // A newcomer may take over an active bot seat below. Empty or eliminated
+  // seats joining after the opening window wait for the next life.
+  if (m.rule === 'sabotage' && m.locked) {
+    p.hp = 0;
+    p.protect = 0;
+    p.reserve = true;
+  }
   return p;
 }
 // Spawn lines move with the active frontline. Market rounds reverse
@@ -588,7 +662,18 @@ function respawn(m, p) {
     x = 0,
     z = 36 * side;
   const district = m.rule === 'district';
-  for (const s of district ? districtSpawns(m.zone, side, map) : SPAWNS) {
+  const fixed = m.rule === 'frontline' || m.rule === 'sabotage';
+  const line = fixed
+    ? [
+        [-24, 35],
+        [-14, 35],
+        [-5, 35],
+        [5, 35],
+        [14, 35],
+        [24, 35],
+      ]
+    : SPAWNS;
+  for (const s of district ? districtSpawns(m.zone, side, map) : line) {
     const pos = district
       ? { x: s[0], z: s[1] }
       : { x: m.mapName === 'crossing' ? s[0] : s[0] * side, z: s[1] * side };
@@ -611,7 +696,7 @@ function respawn(m, p) {
       threat -
       (district
         ? Math.abs(dist(pos, m.zone) - 29) * 0.5
-        : Math.abs(pos.x - (m.zone.x || 0)) * (m.mapName === 'crossing' ? 0.36 : 0.14)) +
+        : Math.abs(pos.x - (fixed ? 0 : m.zone.x || 0)) * (cityCampaign(m.rule) ? 0.36 : 0.14)) +
       Math.random() * 2;
     if (score > best) {
       best = score;
@@ -621,7 +706,7 @@ function respawn(m, p) {
   }
   const yaw = district
     ? Math.atan2(x - m.zone.x, z - m.zone.z)
-    : Math.atan2(m.mapName === 'crossing' ? x - m.zone.x : x * 0.55, z);
+    : Math.atan2(cityCampaign(m.rule) ? x - m.zone.x : x * 0.55, z);
   Object.assign(p, {
     x,
     z,
@@ -644,7 +729,8 @@ function respawn(m, p) {
     recoil: 0,
     firing: 0,
     dead: 0,
-    protect: 1.5,
+    protect: m.rule === 'frontline' ? 4 : 1.5,
+    reserve: false,
     crouch: false,
     aim: false,
     sprint: false,
@@ -690,6 +776,25 @@ export function syncBots(m) {
   if (m.mode !== 'solo') target[1] = size - target[0];
   for (const q of m.players.values())
     if (q.bot && total[q.team] > target[q.team]) {
+      if (m.rule === 'sabotage' && q.hp > 0) {
+        const replacement = [...m.players.values()].find((p) => !p.bot && p.team === q.team && p.reserve);
+        if (replacement) {
+          Object.assign(replacement, {
+            x: q.x,
+            y: q.y,
+            z: q.z,
+            hp: q.hp,
+            yaw: q.yaw,
+            pitch: q.pitch,
+            grounded: q.grounded,
+            vy: q.vy,
+            protect: Math.min(q.protect, 1),
+            reserve: false,
+            input: sanitizeInput({ yaw: q.yaw, pitch: q.pitch }),
+          });
+          if (m.zone.actor === q.id) m.zone.actor = replacement.id;
+        }
+      }
       m.players.delete(q.id);
       total[q.team]--;
     }
@@ -727,7 +832,7 @@ export function syncBots(m) {
       const name = names.find(
         (_, i) => !Array.from(m.players.values()).some((p) => p.bot && p.name === names[i]),
       );
-      addPlayer(m, id, name || 'Echo', ['VELA', 'ARK', 'TERN'][n % 3], true, side);
+      addPlayer(m, id, name || 'Echo', ARCHETYPES[m.aiSerial % 4].weapon, true, side);
       total[side]++;
     }
 }
@@ -819,9 +924,66 @@ export function routeTo(start, goal, map) {
   }
   return [];
 }
+// Objective plans are stable between scans. Attackers favor a shared
+// entry with a scout on the other route. Defenders split until a charge is
+// armed or they can actually hear a nearby interaction.
+function missionPlan(m, p, brain, map) {
+  const z = m.zone,
+    armed = z.planted >= 0,
+    attacking = p.team === z.attack;
+  let site = armed ? z.planted : attacking ? (z.leg + Number(p.profile.name === 'Scout')) % 2 : p.role % 2;
+  if (!armed && z.actor && z.site >= 0 && (attacking || dist(p, z.sites[z.site]) < 16)) site = z.site;
+  const key = site + Number(armed) * 2;
+  if (key !== brain.plan) {
+    brain.plan = key;
+    brain.routeAt = 0;
+    brain.waypoint = null;
+    const loc = z.sites[site],
+      hold = attacking === armed;
+    const radius = hold ? (p.profile.name === 'Anchor' ? 5.7 : 2.76) : 1.28;
+    for (let step = 0; step < 7; step++) {
+      const a = brain.phase + step * 0.9;
+      const goal = { x: loc.x + Math.cos(a) * radius, z: loc.z + Math.sin(a) * radius };
+      if (!blocked(goal.x, goal.z, map, 0.65) && clearRoute(goal, loc, map)) {
+        brain.waypoint = goal;
+        break;
+      }
+    }
+    brain.waypoint ??= loc;
+  }
+  return z.sites[site];
+}
 function patrol(m, p, brain, map) {
   const side = p.team ? -1 : 1;
-  if (m.mapName === 'crossing') {
+  if (m.rule === 'frontline') {
+    const route =
+      p.profile.name === 'Scout'
+        ? [
+            [-28, 13],
+            [-23, -5],
+            [-12, -25],
+            [18, -19],
+          ]
+        : p.profile.name === 'Anchor'
+          ? [
+              [17, 7],
+              [5, 6],
+              [-19, 5],
+            ]
+          : [
+              [0, 8],
+              [0, -12],
+              [18, -23],
+              [-18, -8],
+            ];
+    for (let n = 0; n < route.length; n++) {
+      const [x, z] = route[brain.search % route.length];
+      if (!blocked(x * side, z * side, map, 0.75)) return { x: x * side, z: z * side };
+      brain.search++;
+    }
+    return { x: 0, z: 0 };
+  }
+  if (cityCampaign(m.rule)) {
     const a = brain.phase + brain.lane * 2.09;
     return { x: m.zone.x + Math.cos(a) * 2.4, z: m.zone.z + Math.sin(a) * 2.4 };
   }
@@ -865,13 +1027,13 @@ function scan(m, p, brain, map, level) {
     bestScore = Infinity,
     heard;
   for (const q of m.players.values()) {
-    if (q.team === p.team || q.hp <= 0 || q.protect > 0 || q.disconnected) continue;
+    if (q.team === p.team || q.hp <= 0 || q.protect > 0 || q.disconnected || botGrace(m, q)) continue;
     if (Math.abs(p.x - q.x) > 44 || Math.abs(p.z - q.z) > 44) continue;
     const d = dist(p, q);
-    if (d > 44) continue;
+    if (d > level.range) continue;
     const audible = m.tick - q.lastShot < 20 && d < 25;
     if (audible) heard = { x: q.x, z: q.z };
-    if (d > 8 && !audible && Math.abs(angle(bearing(p, q) - p.yaw)) > 1.35) continue;
+    if (d > 3.25 && !audible && Math.abs(angle(bearing(p, q) - p.yaw)) > 1.35) continue;
     if (!lineOfSight(p, q, map)) continue;
     const score = d - (q.id === brain.target ? 7 : 0);
     if (score < bestScore) {
@@ -881,13 +1043,14 @@ function scan(m, p, brain, map, level) {
   }
   if (best) {
     if (brain.target !== best.id) {
-      brain.react = level.reaction + p.ai * 0.17;
+      brain.react =
+        level.reaction + 0.14 * Math.random() + (!best.bot && m.difficulty === 'rookie' ? 0.19 : 0);
       brain.burst = 0;
       brain.rest = 0;
     }
     brain.target = best.id;
     brain.remember = 2.7;
-    brain.lastSeen = { x: best.x, z: best.z };
+    brain.lastSeen = { x: best.x, z: best.z, y: best.y, crouch: best.crouch };
   } else {
     brain.target = null;
     if (heard) {
@@ -970,6 +1133,12 @@ function raidTarget(m, p, dt) {
     r.best = d;
     r.stuck = 0;
   } else r.stuck += dt;
+  // A scout must stop and clear the room before retreating. This leaves
+  // enough time to turn, recognize a nearby player and fire a real burst.
+  if (!r.returning && !r.path.length && q?.hp && !q.disconnected) {
+    r.sweep = (r.sweep ?? 1.95) - dt;
+    if (r.sweep > 0) return r.visited.at(-1);
+  }
   if (!r.returning && (!r.path.length || !q?.hp || q.disconnected || r.stuck > 1)) {
     r.path = r.visited.reverse();
     r.returning = true;
@@ -991,43 +1160,60 @@ function advanceRaid(p, destination, input) {
 }
 function botInput(m, p, map, dt) {
   const brain = p.mind,
-    level = DIFFICULTY[m.difficulty];
+    level = p.profile;
   brain.scan -= dt;
   brain.react -= dt;
   brain.remember -= dt;
   brain.routeAt -= dt;
   brain.rest -= dt;
   if (brain.scan <= 0) {
-    brain.scan = 0.12 + p.ai * 0.05;
+    brain.scan = level.interval + p.ai * 0.05;
     scan(m, p, brain, map, level);
   }
   const destination = raidTarget(m, p, dt);
   const target = m.players.get(brain.target);
   const t = m.tick * TICK + brain.phase;
-  const push = (m.mapName === 'crossing' || m.rule === 'patrol') && dist(p, m.zone) > 7 && brain.lane !== 2;
+  const mission = m.rule === 'sabotage' ? missionPlan(m, p, brain, map) : null;
+  const push = mission
+    ? dist(p, mission) > 3.5
+    : (cityCampaign(m.rule) || m.rule === 'patrol') && dist(p, m.zone) > 7 && p.profile.name !== 'Anchor';
+  const task =
+    mission && dist(p, mission) <= mission.radius && (p.team === m.zone.attack) === m.zone.planted < 0;
+  if (task && (!target || dist(p, target) > 6) && !m.zone.contested)
+    return sanitizeInput({ yaw: p.yaw, pitch: p.pitch * 0.8 });
+  const pressure = mission ? (m.zone.planted >= 0 ? 7 : 11) : 14;
   if (
     target &&
     target.hp > 0 &&
     !target.protect &&
     !target.disconnected &&
-    (destination || !push || dist(p, target) < 14) &&
+    !botGrace(m, target) &&
+    (destination || !push || dist(p, target) < pressure) &&
     lineOfSight(p, target, map)
   ) {
-    const d = dist(p, target),
-      error = (0.25 + 0.018 * d) * level.scatter * (0.81 + p.ai * 0.33);
+    // Aim at the most recent visual sample rather than a fresh server pose
+    // every tick. Tracking delay, actual turn speed and pauses all vary by skill.
+    const sensed = brain.lastSeen || target;
+    const d = dist(p, sensed),
+      error = (0.23 + 0.017 * d) * level.scatter * (0.86 + p.ai * 0.29) * (target.bot ? 0.83 : 1);
     const offset = 0.84 * Math.sin(t * 3.7) + 0.55 * Math.cos(t * 5.6 + 1);
-    const wanted = bearing(p, target),
+    const wanted = bearing(p, sensed),
       aim = wanted + Math.atan2(error * offset, Math.max(1, d));
-    const pitch = Math.atan2(eye(target) - 0.36 - eye(p) + error * 0.5 * Math.sin(t * 4.6), d);
-    const yaw = angle(p.yaw + clamp(angle(aim - p.yaw), -dt * 3.65, dt * 3.65));
-    if (brain.burst <= 0 && brain.rest <= 0) {
-      brain.burst = 0.27 + p.ai * 0.31;
-      brain.rest = brain.burst + 0.28 + Math.random() * 0.39;
+    const pitch = Math.atan2(eye(sensed) - 0.36 - eye(p) + error * 0.5 * Math.sin(t * 4.6), d);
+    const yaw = angle(p.yaw + clamp(angle(aim - p.yaw), -dt * level.turn, dt * level.turn));
+    if (brain.react <= 0 && brain.burst <= 0 && brain.rest <= 0) {
+      brain.burst = (0.18 + level.skill * 0.003 + Math.random() * 0.14) * level.burst;
+      brain.rest = brain.burst + 0.87 - level.skill * 0.007 + Math.random() * 0.35;
     }
-    const fire = brain.react <= 0 && brain.burst > 0 && Math.abs(angle(wanted - yaw)) < 0.12 && d < 39;
+    const fire =
+      brain.react <= 0 &&
+      brain.burst > 0 &&
+      Math.abs(angle(wanted - yaw)) < 0.13 &&
+      Math.abs(pitch - p.pitch) < 0.12 &&
+      d < level.range;
     if (brain.react <= 0) brain.burst -= dt;
-    const strafe = Math.sin(t * 1.95) * 0.66;
-    const z = d > 17 ? 0.75 : d < 5 ? -0.6 : 0.08;
+    const strafe = Math.sin(t * 1.95) * level.strafe * (0.67 + level.skill * 0.004);
+    const z = d > level.distance + 3 ? 0.77 : d < level.distance * 0.42 ? -0.48 : 0.08;
     const attack = sanitizeInput({
       yaw,
       pitch: p.pitch + clamp(pitch - p.pitch, -dt * 1.75, dt * 1.75),
@@ -1038,6 +1224,7 @@ function botInput(m, p, map, dt) {
       crouch: p.reloading > 0 && d > 8,
       reload: !p.ammo,
     });
+    if (mission && push && d > 7 && brain.route.length) return advanceRaid(p, brain.route[0], attack);
     return destination ? advanceRaid(p, destination, attack) : attack;
   }
   if (destination) {
@@ -1051,7 +1238,7 @@ function botInput(m, p, map, dt) {
   // A sealed shutter on the direct route is a destructible obstacle. Bots
   // can also take either open entrance when approaching from north or south.
   if (
-    m.mapName === 'crossing' &&
+    cityCampaign(m.rule) &&
     (m.zone.shutters[0] || m.zone.shutters[1]) &&
     Math.abs(p.x) < 38 &&
     Math.abs(p.z) < 29 &&
@@ -1076,6 +1263,7 @@ function botInput(m, p, map, dt) {
     }
   }
   const hunt =
+    !mission &&
     !push &&
     brain.remember > 0 &&
     brain.lastSeen &&
@@ -1095,7 +1283,7 @@ function botInput(m, p, map, dt) {
   const close = dist(p, goal) < 1;
   if (close) {
     if (hunt) brain.remember = 0;
-    else if (m.rule === 'control' || m.mapName === 'crossing' || m.rule === 'patrol')
+    else if (mission || m.rule === 'control' || cityCampaign(m.rule) || m.rule === 'patrol')
       return sanitizeInput({
         yaw: angle(p.yaw + dt * 0.8),
         reload: p.ammo < stats(WEAPONS[p.weapon], p.build).mag * 0.6,
@@ -1113,6 +1301,7 @@ function botInput(m, p, map, dt) {
     if (!brain.route.length) {
       brain.search++;
       brain.waypoint = null;
+      brain.plan = -1;
       brain.remember = 0;
     }
   }
@@ -1214,6 +1403,7 @@ function shoot(m, p, map) {
   p.cooldown += w.delay;
   p.firing = 0.1;
   p.lastShot = m.tick;
+  p.safeUntil = 0;
   p.protect = 0;
   const movement = Math.min(1, Math.hypot(p.vx, p.vz) / 5);
   const spread =
@@ -1233,7 +1423,7 @@ function shoot(m, p, map) {
     contact = null;
   const rewind = !p.bot && m.mode === 'team' ? clamp((finite(p.rttMs) + 55) / 50, 0, 3) : 0;
   for (const q of m.players.values()) {
-    if (q.team === p.team || q.hp <= 0 || q.protect > 0) continue;
+    if (q.team === p.team || q.hp <= 0 || q.protect > 0 || (p.bot && botGrace(m, q))) continue;
     const h = bodyHit(p, positionAt(q, rewind), dx, dz, y, slope, nearest);
     if (!h) continue;
     nearest = h.distance;
@@ -1261,6 +1451,22 @@ function shoot(m, p, map) {
   if (!victim) {
     if (trace.piece) {
       const piece = trace.piece;
+      if (piece.kind === 'cabinet') {
+        e.surface = 'cabinet';
+        const flag = 1 << piece.building;
+        if (!(m.zone.powerOff & flag)) {
+          m.zone.powerOff |= flag;
+          m.events.push({
+            type: 'outage',
+            id: p.id,
+            building: piece.building,
+            x: p.x + dx * nearest,
+            y: y + slope * nearest,
+            z: p.z + dz * nearest,
+          });
+        }
+        return;
+      }
       e.surface =
         piece.breakId !== undefined
           ? piece.kind
@@ -1290,7 +1496,7 @@ function shoot(m, p, map) {
     return;
   }
   const falloff = 1 - clamp((nearest - w.falloff) / (w.range - w.falloff), 0, 1) * 0.38;
-  const factor = p.bot ? DIFFICULTY[m.difficulty].damage : 1;
+  const factor = !p.bot ? 1 : victim.bot ? Math.max(0.65, p.profile.damage) : p.profile.damage;
   const damage =
     m.rule === 'precision'
       ? Math.round((contact.limb ? 70 : 100) * factor)
@@ -1310,12 +1516,14 @@ function shoot(m, p, map) {
       m.rule === 'district'
         ? Number(m.zone.wins.at(-1) === victim.team)
         : m.zone.wins?.filter((team) => team === victim.team).length || 0;
-    victim.dead = 3 - 0.4 * advantage;
+    victim.dead = m.rule === 'sabotage' ? 0 : 3 - 0.4 * advantage;
+    if (m.rule === 'sabotage') m.locked = true;
     victim.bufferedShot = null;
     victim.deaths++;
     p.kills++;
     if (!p.bot && !victim.bot) p.humanKills++;
-    if (m.rule === 'engagement' || m.rule === 'arsenal' || m.rule === 'precision') m.score[p.team]++;
+    if (m.rule === 'frontline' || m.rule === 'engagement' || m.rule === 'arsenal' || m.rule === 'precision')
+      m.score[p.team]++;
     if (m.rule === 'confirmed') {
       m.drops.push({ id: ++m.dropSerial, x: victim.x, y: 0, z: victim.z, team: victim.team, ttl: 25 });
     }
@@ -1406,7 +1614,7 @@ function zoneControl(m, dt) {
     }
     return;
   }
-  if (m.mapName !== 'crossing') return;
+  if (!cityCampaign(m.rule)) return;
   zone.remaining = Math.max(0, zone.remaining - dt);
   if (zone.remaining > 1e-7) return;
   const delta = zone.held[0] - zone.held[1],
@@ -1429,6 +1637,143 @@ function zoneControl(m, dt) {
       Object.assign(p.mind, { waypoint: null, route: [], routeAt: 0, target: null, remember: 0 });
     }
 }
+// Medical cabinets are shared by the whole server, including their cooldown.
+// Losing a building's power disables the cabinet until the map resets.
+function fieldAid(m, dt) {
+  for (const [building, time] of m.aidTimers) {
+    if (time > dt + 1e-7) m.aidTimers.set(building, time - dt);
+    else {
+      m.aidTimers.delete(building);
+      m.zone.aidMask &= ~(1 << building);
+    }
+  }
+  for (const p of m.players.values()) {
+    if (p.hp <= 0 || p.hp >= 100 || p.disconnected || !p.grounded || Math.abs(p.y) > 0.15) continue;
+    const b = nearBuilding(p.x, p.z);
+    if (!b) continue;
+    const flag = 1 << b.id;
+    if ((m.zone.powerOff | m.zone.aidMask) & flag) continue;
+    const station = AID[b.id];
+    if (!station || dist(p, station) > 1.25) continue;
+    const hp = Math.min(45, 100 - p.hp);
+    p.hp += hp;
+    m.zone.aidMask |= flag;
+    m.aidTimers.set(b.id, 30);
+    m.events.push({
+      type: 'aid',
+      id: p.id,
+      building: b.id,
+      hp: Math.ceil(hp),
+      x: station.x,
+      y: station.y,
+      z: station.z,
+    });
+  }
+}
+function endLeg(m, winner, reason) {
+  const z = m.zone;
+  z.winner = winner;
+  z.reason = reason;
+  z.actor = null;
+  z.progress = 0;
+  z.contested = false;
+  m.time = 0;
+  m.score[winner]++;
+  m.locked = true;
+  m.events.push({ type: 'legEnd', winner, reason, leg: z.leg });
+  if (m.score[winner] >= 3) roundEnd(m);
+  else z.pause = 4;
+}
+function startLeg(m) {
+  const leg = m.zone.leg + 1;
+  m.zone = firstZone(m.mapName === 'crossing', m.rule, leg);
+  m.time = SEARCH_TIME;
+  m.locked = false;
+  m.damageToFixtures.clear();
+  m.aidTimers.clear();
+  for (const p of m.players.values()) p.hp = 0;
+  for (const p of m.players.values()) respawn(m, p);
+  m.zone.alive = aliveTeams(m);
+  m.events.push({ type: 'legStart', leg, attack: m.zone.attack });
+}
+function aliveTeams(m) {
+  const alive = [0, 0];
+  for (const p of m.players.values()) if (!p.disconnected && p.hp > 0) alive[p.team]++;
+  return alive;
+}
+function sabotage(m, dt) {
+  const z = m.zone,
+    attack = z.attack,
+    defend = 1 - attack,
+    armed = z.planted !== -1;
+  const alive = (z.alive = aliveTeams(m));
+  // A plant remains live even if the entire attacking team goes down.
+  if (!alive[attack] && !armed) return endLeg(m, defend, 'eliminated');
+  if (!alive[defend]) return endLeg(m, attack, 'eliminated');
+  if (!m.time) {
+    if (armed) m.events.push({ type: 'detonate', site: z.planted, ...z.sites[z.planted] });
+    return endLeg(m, armed ? attack : defend, armed ? 'detonated' : 'timeout');
+  }
+  const activeTeam = armed ? defend : attack;
+  let choice = null,
+    site = -1;
+  z.contested = false;
+  for (let i = 0; i < 2; i++) {
+    if (armed && i !== z.planted) continue;
+    const loc = z.sites[i];
+    let candidate = null,
+      opposed = false;
+    for (const p of m.players.values()) {
+      if (p.hp <= 0 || p.disconnected || dist(p, loc) > loc.radius || Math.abs(p.y) > 1.2) continue;
+      if (p.team !== activeTeam) {
+        opposed = true;
+        continue;
+      }
+      if (!p.grounded || p.firing > 0 || p.reloading > 0) continue;
+      if (!candidate || p.id === z.actor || (candidate.bot && !p.bot && candidate.id !== z.actor))
+        candidate = p;
+    }
+    if (!candidate) continue;
+    if (opposed) {
+      z.contested = true;
+      continue;
+    }
+    if (!choice || candidate.id === z.actor) {
+      choice = candidate;
+      site = i;
+    }
+  }
+  if (!choice) {
+    z.progress = 0;
+    z.actor = null;
+    z.site = z.planted;
+    return;
+  }
+  z.contested = false;
+  if (z.actor !== choice.id || site !== z.site) z.progress = 0;
+  z.actor = choice.id;
+  z.site = site;
+  choice.safeUntil = 0;
+  choice.protect = 0;
+  choice.held += dt;
+  z.progress = Math.min(1, z.progress + dt / (armed ? DEFUSE_TIME : PLANT_TIME));
+  if (z.progress < 1 - 1e-7) return;
+  m.events.push({
+    type: armed ? 'defuse' : 'plant',
+    id: choice.id,
+    site,
+    team: activeTeam,
+    ...z.sites[site],
+  });
+  if (armed) return endLeg(m, defend, 'defused');
+  z.planted = site;
+  z.actor = null;
+  z.progress = 0;
+  m.time = FUSE;
+  m.locked = true;
+  for (const p of m.players.values())
+    if (p.bot) Object.assign(p.mind, { waypoint: null, route: [], routeAt: 0, remember: 0 });
+}
 export function advance(m, dt = TICK) {
   const map = matchMap(m.mapName, m.zone);
   m.tick++;
@@ -1443,6 +1788,8 @@ export function advance(m, dt = TICK) {
       m.points = [0, 0];
       m.zone = firstZone(m.mapName === 'crossing', m.rule);
       m.damageToFixtures.clear();
+      m.aidTimers.clear();
+      m.locked = false;
       m.drops = [];
       for (const p of m.players.values()) {
         p.kills = 0;
@@ -1457,18 +1804,26 @@ export function advance(m, dt = TICK) {
     }
     return;
   }
+  const search = m.rule === 'sabotage';
+  if (search && m.zone.pause > 0) {
+    m.zone.pause = Math.max(0, m.zone.pause - dt);
+    if (m.zone.pause < 1e-7) startLeg(m);
+    return;
+  }
+  if (search && m.players.size === 0) return;
+  if (search && m.time <= SEARCH_TIME - 8 + 1e-7) m.locked = true;
   m.time = Math.max(0, m.time - dt);
   if (m.time < 1e-7) m.time = 0;
-  if (m.mapName === 'crossing') investigate(m, map);
+  if (m.mapName === 'crossing' && !search) investigate(m, map);
   // Snapshot everyone before motion, then resolve shots from the same time slice.
   for (const p of m.players.values()) {
     if (p.hp <= 0) {
-      p.dead -= dt;
+      if (!search) p.dead -= dt;
       p.firing = 0;
       p.reloading = 0;
       p.slide = 0;
       p.sprint = false;
-      if (p.dead <= 1e-7) respawn(m, p);
+      if (!search && p.dead <= 1e-7) respawn(m, p);
       continue;
     }
     if (m.mode === 'team') {
@@ -1519,7 +1874,8 @@ export function advance(m, dt = TICK) {
         p.regen = 5;
         m.events.push({ type: 'fall', id: p.id, damage, x: p.x, y: p.y, z: p.z });
         if (p.hp <= 0) {
-          p.dead = 3;
+          p.dead = search ? 0 : 3;
+          if (search) m.locked = true;
           p.deaths++;
           p.bufferedShot = null;
           continue;
@@ -1542,21 +1898,28 @@ export function advance(m, dt = TICK) {
     if (p.trigger) shoot(m, p, map);
     p.trigger = false;
   }
-  if (m.rule === 'control' || m.mapName === 'crossing' || m.rule === 'patrol') zoneControl(m, dt);
+  if (m.mapName === 'crossing') fieldAid(m, dt);
+  if (search) {
+    sabotage(m, dt);
+    return;
+  }
+  if (m.rule === 'control' || cityCampaign(m.rule) || m.rule === 'patrol') zoneControl(m, dt);
   if (m.rule === 'confirmed') collectDrops(m, dt, map);
   if (
     !m.time ||
-    (m.mapName !== 'crossing' &&
+    (!cityCampaign(m.rule) &&
       Math.max(...m.score) >=
-        (m.rule === 'control'
-          ? 60
-          : m.rule === 'confirmed'
-            ? 20
-            : m.rule === 'patrol'
-              ? 75
-              : m.rule === 'precision'
-                ? 25
-                : 30))
+        (m.rule === 'frontline'
+          ? 40
+          : m.rule === 'control'
+            ? 60
+            : m.rule === 'confirmed'
+              ? 20
+              : m.rule === 'patrol'
+                ? 75
+                : m.rule === 'precision'
+                  ? 25
+                  : 30))
   )
     roundEnd(m);
 }
@@ -1586,18 +1949,34 @@ export function snapshot(m) {
     time: round3(m.time),
     score: [...m.score],
     zone:
-      m.mapName === 'crossing'
+      m.rule === 'sabotage'
         ? {
             ...m.zone,
-            held: m.zone.held.map(round3),
-            remaining: round3(m.zone.remaining),
-            shutters: [...m.zone.shutters],
-            wins: [...m.zone.wins],
-            broken: [...m.zone.broken],
+            sites: m.zone.sites.map((s) => ({ ...s })),
+            alive: aliveTeams(m),
+            pause: round3(m.zone.pause),
+            progress: round3(m.zone.progress),
+            ...(m.zone.shutters
+              ? {
+                  shutters: [...m.zone.shutters],
+                  broken: [...m.zone.broken],
+                  wins: [...m.zone.wins],
+                  held: [...m.zone.held],
+                }
+              : {}),
           }
-        : m.rule === 'patrol'
-          ? { ...m.zone, remaining: round3(m.zone.remaining) }
-          : { ...m.zone },
+        : m.mapName === 'crossing'
+          ? {
+              ...m.zone,
+              held: m.zone.held.map(round3),
+              remaining: round3(m.zone.remaining),
+              shutters: [...m.zone.shutters],
+              wins: [...m.zone.wins],
+              broken: [...m.zone.broken],
+            }
+          : m.rule === 'patrol'
+            ? { ...m.zone, remaining: round3(m.zone.remaining) }
+            : { ...m.zone },
     rule: m.rule,
     round: m.round,
     finished: round3(m.finished),
@@ -1623,6 +2002,7 @@ export function snapshot(m) {
       deaths: p.deaths,
       team: p.team,
       bot: p.bot,
+      ...(p.bot ? { skill: p.profile.skill, archetype: p.profile.name } : {}),
       dead: round3(p.dead),
       protect: round3(p.protect),
       reloading: round3(p.reloading),

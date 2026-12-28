@@ -9,8 +9,64 @@ const RUN = 4.8,
 export const BREAKABLES = [];
 export const BUILDINGS = [];
 export const BASEMENTS = [];
+// Feet positions in the approach lane in front of the powered clinic lockers.
+export const AID = [];
+// Electrical panels sit inside the wall's player clearance. Bullets hit
+// their actual face, while the partitions remain the movement blockers.
+function panelLayout(b) {
+  const result = [];
+  const radius = b.w / 2;
+  for (let floor = b.basement ? -LEVEL : 0; floor < b.h; floor += LEVEL) {
+    for (const side of [-1, 1]) {
+      const main = floor === 0 && side === -Math.sign(b.z);
+      const fitted =
+        main || floor < 0 || b.x < -45 || (b.id + Math.sign(floor) + (side > 0 ? 1 : 0)) % 3 !== 1;
+      if (!fitted) continue;
+      const electric = main || floor < 0 || b.x < -45 || b.id % 3 === 1;
+      result.push({
+        kind: electric ? 'cabinet' : 'bookcase',
+        building: b.id,
+        side,
+        floor,
+        x: b.x + (radius + 0.87) * 0.5,
+        y: floor + (electric ? 0.32 : 0.095),
+        z: b.z + side * 0.128,
+        w: Math.min(2.53, radius - 1.59),
+        h: electric ? 2.07 : 2.49,
+        d: 0.1,
+      });
+    }
+  }
+  return result;
+}
 // Preserve the original six address and break IDs before adding the
 // freight depots, north and south market streets and the custom houses.
+// A specific address owns its use, frontage and ground-floor fittings.
+// Upper rooms have a separate use from the shop underneath.
+const premises = [
+  ['Beacon Radio', 3, 0x1a5962],
+  ['Pier Pharmacy', 1, 0x287466],
+  ['Line Five', 0, 0xa95728],
+  ['Quayside Foods', 2, 0x942d29],
+  ['Harbor Signal', 3, 0x315771],
+  ['Generator House', 0, 0xa87632],
+  ['Dry Dock Tools', 0, 0xb36532],
+  ['Cable & Coil', 3, 0x325664],
+  ['Yard Supply', 2, 0x735527],
+  ['The Dispensary', 1, 0x28706e],
+  ['North Market', 2, 0x883832],
+  ['Small Hours FM', 3, 0x3c556d],
+  ['Ferry First Aid', 1, 0x1a6a64],
+  ['The Chandlery', 0, 0xad6030],
+  ['West Crane Co.', 0, 0x8c4d2b],
+  ['Union Stores', 2, 0x6e6327],
+  ['Foundry Medical', 1, 0x287367],
+  ['Tide Wireless', 3, 0x53487a],
+  ['Square Hardware', 0, 0x844735],
+  ['Salt & Olive', 2, 0xa0492b],
+  ['South Clinic', 1, 0x176853],
+  ['Customs Radio', 3, 0x264e76],
+];
 const mirrored = (plots) => [-1, 1].flatMap((side) => plots.map(([x, z, w, d]) => [x, z * side, w, d]));
 const addresses = [
   ...mirrored([
@@ -40,6 +96,9 @@ for (const [x, z, w, d] of addresses) {
     left = shaft - STAIR_WIDTH / 2,
     right = shaft + STAIR_WIDTH / 2;
   const building = { id: BUILDINGS.length, x, z, w, d, h, basement, pieces, stairX: x + shaft };
+  [building.title, building.trade, building.accent] = premises[building.id];
+  AID.push({ x: x + radius * 0.59, y: 0, z: z - side * (end - 2.4), building: building.id });
+  building.panels = panelLayout(building);
   BUILDINGS.push(building);
   if (basement) BASEMENTS.push({ x, z, w, d });
   function add(kind, cx, y, cz, width, height, depth) {
@@ -114,6 +173,131 @@ for (const [x, z, w, d] of addresses) {
   add('rail', right + 0.07, h, 0, 0.14, 0.78, RUN);
 }
 
+// Fixtures share collision and shot bounds with the rendered shell. Append
+// internal glass after all original openings so older break IDs stay stable.
+for (const b of BUILDINGS) {
+  const R = b.w / 2,
+    D = b.d / 2;
+  const entry = -Math.sign(b.z);
+  const place = (kind, x, y, z, w, h, d, side, trade) => {
+    const p = { kind, x: b.x + x, y, z: b.z + z, w, h, d, side, trade };
+    if (kind === 'glass') {
+      p.screen = true;
+      p.breakId = BREAKABLES.length;
+      BREAKABLES.push(p);
+    }
+    b.pieces.push(p);
+    return p;
+  };
+  for (let level = b.basement ? -1 : 0; level < 2; level++) {
+    const y = level * LEVEL;
+    for (const side of [-1, 1]) {
+      const front = side === entry,
+        clinic = front && level === 0;
+      const use = level < 0 ? 3 : level === 0 ? b.trade : (b.id + (front ? 0 : 1)) % 4;
+      const cx = R * 0.59,
+        span = R - 0.41 * 2 - 1.06;
+      const screen = !clinic && (use === 1 || use === 2);
+      const depth = screen && D === 5 ? 0.6 : use === 0 ? 0.98 : use === 3 ? 0.8 : 0.72;
+      const tall = use === 1 ? 1.15 : use === 3 ? 0.86 : 1;
+      const center = side * (D - (screen ? (D === 5 ? 1.62 : 1.95) : 0.32 + depth * 0.5));
+      // Inset cupboards and display backs sit behind the work surface.
+      place('stock', cx, y + tall, side * (D - 0.37), span - 0.08, 1.61, 0.29, -side, use);
+      const work = place(
+        ['bench', 'dispensary', 'till', 'studio'][use],
+        cx,
+        y,
+        center,
+        span,
+        tall,
+        depth,
+        -side,
+        use,
+      );
+      work.aid = clinic;
+      if (screen) {
+        // A real impact opens a firing line above the service counter.
+        place(
+          'glass',
+          cx,
+          y + tall + 0.04,
+          center - side * (depth * 0.5 - 0.025),
+          span - 0.16,
+          1.16,
+          0.043,
+          -side,
+          use,
+        );
+      }
+      // A side return, low reading bench, or parcel station changes the
+      // approach to the breaker while preserving the central stair passage.
+      if (use === 0 || use === 3) {
+        const width = use === 0 ? R - 1.68 : 1.4;
+        place(
+          use === 0 ? 'drawers' : 'benchSeat',
+          1.19 + width / 2,
+          y,
+          side * 0.64,
+          width,
+          use === 0 ? 0.87 : 0.49,
+          0.77,
+          side,
+          use,
+        );
+      } else if (R >= 4) {
+        place(
+          use === 1 ? 'locker' : 'bins',
+          R - 0.65,
+          y,
+          side * 0.68,
+          0.79,
+          use === 1 ? 1.85 : 0.79,
+          0.85,
+          side,
+          use,
+        );
+      }
+      // Stairwell cladding and seats are entirely outside the 0.72m player
+      // route. Clear both landings, including the transverse AI path.
+      if (front && R >= 4 && (level !== 0 || use !== 1)) {
+        const kind = level > 0 ? 'sofa' : 'benchSeat';
+        place(kind, -R + 2.52, y, side * 1.2, 0.61, 0.48, 1.92, side, use);
+        if (level > 0) place('backrest', -R + 2.29, y + 0.48, side * 1.2, 0.16, 0.49, 1.92, side, use);
+      }
+      // Larger workshops and apartments gain an separate sleeping alcove
+      // or a row of full-height metal lockers opposite the shop display.
+      if (level > 0 && D === 6) {
+        place('bed', -R * 0.58, y, side * 5.06, 2.05, 0.53, 1.24, -side, use);
+        place('headboard', -R * 0.58 - 0.95, y + 0.53, side * 5.06, 0.15, 0.6, 1.24, -side, use);
+      } else if (D === 6 && !front && use !== 1) {
+        place('lockers', -R * 0.58, y, side * 5.33, 1.88, 2.22, 0.84, -side, use);
+      } else if (!front || level > 0) {
+        place('shelf', -R * 0.58, y, side * (D - 0.49), R - 1.93, 1.74, 0.55, -side, use);
+      }
+    }
+  }
+}
+
+// Alley props share the exterior wall's broad phase. Leave every entry clear.
+for (const b of BUILDINGS) {
+  if (b.id % 4 === 0) continue;
+  const side = b.id % 2 ? 1 : -1;
+  const count = 1 + (b.id % 3);
+  for (let j = 0; j < count; j++) {
+    const can = j === 0 && b.id % 5 !== 0;
+    const w = can ? 0.59 : 0.45 + 0.04 * j;
+    b.pieces.push({
+      kind: can ? 'dustbin' : 'refuse',
+      street: can ? 2 : 1,
+      x: b.x - b.w * 0.5 - w / 2 - 0.045,
+      y: 0,
+      z: b.z + side * (b.d * 0.5 - 1.38 - j * 0.61),
+      w,
+      d: w,
+      h: can ? 0.9 : w * 1.06,
+    });
+  }
+}
 const EPS = 1e-6,
   R = 0.36,
   MAX_STEP = 0.225;
@@ -172,7 +356,9 @@ function volume(parts) {
   }
   return v;
 }
-const cityTree = volume(BUILDINGS.flatMap((b) => b.pieces));
+const cityTree = volume(
+  BUILDINGS.flatMap((b) => b.pieces.concat(b.panels.filter((p) => p.kind === 'cabinet'))),
+);
 
 const broken = (map, s) => s.breakId !== undefined && map.broken?.includes(s.breakId);
 const broadFoot = (s) => s.kind !== 'floor' && s.kind !== 'step';
