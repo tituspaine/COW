@@ -2403,3 +2403,6 @@ p {
 #deployScreen.arrival #cancelDeploy {position:absolute;right:var(--l);top:max(14px,env(safe-area-inset-top));border:0;background:none;width:auto;color:#fffc}
 #deployScreen.arrival + #hud{visibility:hidden}
 #hud #watch{pointer-events:auto;cursor:pointer;min-height:44px;touch-action:manipulation}
+
+#install{margin-top:8px;font-size:11px;letter-spacing:.03em;color:#fffc}
+#install.hidden{display:none}

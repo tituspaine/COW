@@ -481,3 +481,36 @@ test('District public squads exclude opposing humans even with the same squad nu
   assert.equal(b.radio.length, 0);
   for (const peer of [a, b, c]) peer.close();
 });
+
+test('a full public match opens another one and returns a dropped player to the right seat', async () => {
+  const url = '/api/match?room=PUBLIC&map=meridian&rule=control';
+  const enter = (shard, resume) =>
+    new Promise((resolve, reject) => {
+      const sock = new WebSocket(origin + url + (shard ? '&shard=' + shard : ''));
+      const c = { sock };
+      sock.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.type === 'hello') {
+          c.shard = m.shard;
+          sock.send(JSON.stringify({ type: 'join', name: 'Crowd', weapon: 'VELA', resume }));
+        }
+        if (m.type === 'welcome') resolve(Object.assign(c, { id: m.id, token: m.resume, resumed: m.resumed }));
+        if (m.type === 'full') resolve(Object.assign(c, { full: true }));
+      };
+      sock.onerror = () => reject(Error('Connection refused'));
+    });
+  const crowd = [];
+  for (let i = 0; i < 30; i++) crowd.push(await enter());
+  const sizes = [1, 2, 3].map((n) => crowd.filter((c) => c.shard === n).length);
+  assert.deepEqual(sizes, [10, 10, 10]);
+  assert.ok(crowd.every((c) => !c.full));
+  const dropped = crowd[14];
+  assert.equal(dropped.shard, 2);
+  dropped.sock.close(4000, 'signal lost');
+  await wait(60);
+  const back = await enter(2, dropped.token);
+  assert.equal(back.id, dropped.id);
+  assert.equal(back.resumed, true);
+  assert.equal(back.shard, 2);
+  for (const c of [...crowd, back]) c.sock.close(1000, 'leave');
+});

@@ -84,7 +84,13 @@ export default {
         const check = await env.JOIN_LIMIT.limit({ key: r.headers.get('CF-Connecting-IP') || 'unknown' });
         if (!check.success) return json({ error: 'Connection limit. Try again in a minute.' }, 429);
       }
-      return env.MATCH.getByName(room + ':' + map + ':' + rule).fetch(r);
+      const key = room + ':' + map + ':' + rule;
+      if (room !== 'PUBLIC') {
+        const headers = new Headers(r.headers);
+        headers.delete('x-match');
+        return env.MATCH.getByName(key).fetch(new Request(r, { headers }));
+      }
+      return joinPublic(env, r, key, u.searchParams.get('shard'));
     }
     const res = await env.ASSETS.fetch(r);
     const headers = new Headers(res.headers);
@@ -150,6 +156,25 @@ function consume(bucket, now, capacity, period) {
 }
 const notice = (message) => ({ type: 'chat-error', message });
 
+// Public players fill the oldest open match first. A full one answers 503
+// before any socket opens, and the next numbered match is tried. A client that
+// already holds a seat names its match so a dropped connection finds it again.
+const PUBLIC_MATCHES = 40;
+async function joinPublic(env, request, key, wanted) {
+  const match = (n) => {
+    const headers = new Headers(request.headers);
+    headers.set('x-match', String(n));
+    return env.MATCH.getByName(n === 1 ? key : key + '#' + n).fetch(new Request(request, { headers }));
+  };
+  if (/^[1-9]\d?$/.test(wanted || '') && +wanted <= PUBLIC_MATCHES) return match(+wanted);
+  let response;
+  for (let n = 1; n <= PUBLIC_MATCHES; n++) {
+    response = await match(n);
+    if (response.status !== 503) return response;
+  }
+  return response;
+}
+
 export class MatchRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -169,6 +194,10 @@ export class MatchRoom extends DurableObject {
     this.capacity = district ? 24 : MAX_PLAYERS;
     // Leave a few unauthenticated slots so a full room can still resume a seat.
     if (this.connections.size >= this.capacity + 4) return json({ error: 'Match busy' }, 503);
+    const shard = Number(r.headers.get('x-match')) || 0;
+    // Someone returning to a named match may hold one of its seats already.
+    if (shard && !url.searchParams.get('shard') && this.occupied() >= this.capacity)
+      return json({ error: 'Match full' }, 503);
     if (!this.match) {
       this.publicRoom = (url.searchParams.get('room') || 'PUBLIC') === 'PUBLIC';
       this.match = createMatch(
@@ -212,12 +241,19 @@ export class MatchRoom extends DurableObject {
       version: VERSION,
       map: this.match.mapName,
       voiceScope: this.match.voiceScope,
+      ...(shard ? { shard } : {}),
     });
     if (!this.timer) {
       const pulse = matchClock(Date.now(), TICK * 1000, () => this.step());
       this.timer = setInterval(() => pulse(Date.now()), TICK * 1000);
     }
     return new Response(null, { status: 101, webSocket: client });
+  }
+  // Seats already taken, plus sockets that are about to claim one.
+  occupied() {
+    let count = this.seats.size;
+    for (const peer of this.connections.values()) if (!peer.joined) count++;
+    return count;
   }
   current(peer) {
     return this.connections.get(peer.id) === peer;

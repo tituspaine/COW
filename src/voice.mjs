@@ -49,6 +49,7 @@ export function createTransport({
     ws = null,
     ready = false,
     token = null,
+    shard = 0,
     watchdog = 0,
     retry = 0,
     failures = 0,
@@ -90,6 +91,7 @@ export function createTransport({
     ws = null;
     options = null;
     token = null;
+    shard = 0;
     ready = false;
     failures = 0;
     try {
@@ -121,7 +123,7 @@ export function createTransport({
     const { map, rule, name, weapon, room, builds } = options;
     const url = new URL('/api/match', location.href);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    url.search = new URLSearchParams({ map, rule, room });
+    url.search = new URLSearchParams({ map, rule, room, ...(shard && token ? { shard } : {}) });
     try {
       ws = new WebSocket(url);
     } catch {
@@ -141,6 +143,7 @@ export function createTransport({
       }
       if (m.type === 'hello') {
         voiceScope = m.voiceScope;
+        shard = m.shard || 0;
         socket.send(
           JSON.stringify({
             type: 'join',
@@ -153,6 +156,11 @@ export function createTransport({
             pairCheck: onPairNetwork ? true : undefined,
           }),
         );
+        return;
+      }
+      if (m.type === 'full' && shard) {
+        // The held seat expired and someone took it. Look for another match.
+        token = null;
         return;
       }
       if (m.type === 'full') return fail('This match is full. Try another match code.');
@@ -191,6 +199,7 @@ export function createTransport({
     socket.onclose = (e) => {
       if (socket !== ws) return;
       if (e.code === 4001) return fail('The match resumed on another connection.');
+      if (e.code === 4002 && shard) return retryConnection(socket);
       if (e.code === 4002) return fail('This match is full. Try another code.');
       if (e.code === 1008 || e.code === 1009) return fail('Connection limit reached. Try again in a minute.');
       retryConnection(socket);

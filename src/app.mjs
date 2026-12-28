@@ -191,7 +191,17 @@ syncMode('arena');
 const savedWeapon = get('weapon', 'VELA');
 if (Array.from($('kit').options).some((option) => option.value === savedWeapon)) $('kit').value = savedWeapon;
 $('difficulty').value = get('practiceSkill', 'rookie');
+// Strangers only meet if they wait in the same place. Public play offers one
+// match type at a time. Code rooms and practice keep every map and mode.
+const FEATURED = { map: 'crossing', rule: 'district' };
 function menuChange() {
+  const quick = mode === 'online' && roomCode() === 'PUBLIC';
+  if (quick) {
+    $('arena').value = FEATURED.map;
+    $('rules').value = FEATURED.rule;
+  }
+  for (const k of ['arena', 'rules']) $(k).closest('.row').classList.toggle('hidden', quick);
+  $('playLabel').textContent = quick ? 'Quick play' : mode === 'online' ? 'Join room' : 'Start practice';
   mapName = $('arena').value;
   rule = $('rules').value;
   const fixed = rule === 'arsenal' ? 'VELA' : rule === 'precision' ? 'TERN' : null;
@@ -211,8 +221,8 @@ function menuChange() {
   show('onlineFields', mode === 'online');
   show('practiceFields', mode !== 'online');
   const pub = roomCode() === 'PUBLIC';
-  setText('newRoom', pub ? 'New' : 'Public');
-  setText('rulesDetail', modes[rule][1]);
+  setText('newRoom', pub ? 'Private' : 'Public');
+  setText('rulesDetail', quick ? MAPS[mapName].name + ' · ' + modes[rule][1] : modes[rule][1]);
   setText(
     'squad',
     mode === 'offline'
@@ -312,6 +322,13 @@ $('accept').onclick = () => {
   menuChange();
   checkInvite();
 };
+// Safari only hides its toolbars for a home-screen launch.
+show(
+  'install',
+  /iPhone|iPad/.test(navigator.userAgent) &&
+    !navigator.standalone &&
+    !matchMedia('(display-mode: standalone)').matches,
+);
 $('music').value = String(prefs.music);
 audio.music(prefs.music);
 $('music').oninput = () => audio.music(+$('music').value);

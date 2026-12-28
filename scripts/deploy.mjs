@@ -33,6 +33,8 @@ try {
 const mime = {
   '.mp3': 'audio/mpeg',
   '.webp': 'image/webp',
+  '.png': 'image/png',
+  '.glb': 'model/gltf-binary',
   '.woff2': 'font/woff2',
   '.html': 'text/html',
   '.js': 'application/javascript',

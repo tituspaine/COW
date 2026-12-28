@@ -13,6 +13,7 @@
     <title>COW Mobile</title>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
     <link rel="preload" href="/Barlow.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/front.webp" as="image" />
     <link rel="stylesheet" href="/style.css" />
@@ -137,7 +138,7 @@
               autocomplete="off"
               spellcheck="false"
               aria-label="Room code"
-            /><button id="newRoom" title="Generate a new room code">New</button
+            /><button id="newRoom" title="Create a private room for friends">Private</button
             ><button id="shareRoom" title="Share match link">Share</button>
           </div>
         </div>
@@ -145,8 +146,9 @@
       <div class="launch">
         <div id="menuStatus" role="status"></div>
         <div id="rulesDetail">Hold three objectives in sequence</div>
-        <button id="play" class="primary">Deploy <b>››</b></button>
+        <button id="play" class="primary"><span id="playLabel">Quick play</span> <b>››</b></button>
         <div id="squad"></div>
+        <div id="install" class="hidden">Full screen: tap Share, then Add to Home Screen</div>
       </div>
       <div class="tiny" id="build">0.7.0</div>
     </section>
