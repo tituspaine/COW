@@ -1,3 +1,4 @@
+import { Frustum, Matrix4 } from 'three';
 // Renders the real world from fixed cameras, without a match. Used only by
 // tools/shots.mjs. It is never part of the published build.
 import { loadKit } from '../src/props.mjs';
@@ -37,6 +38,11 @@ export const views = {
   car2: V('crossing', 12.2, 27.6, -2.35, -0.1, { bare: true }),
   drums: V('harbor', 9.5, -6.5, -2.3, -0.12, { bare: true }),
   lift: V('harbor', 1.8, -19.2, 0.9, -0.12, { bare: true }),
+  f1: V('crossing', -20, 68, Math.PI, 0.34, { bare: true }),
+  f2: V('crossing', -44, 60, 2.6, 0.2, { bare: true }),
+  f3: V('crossing', -24, -64, 0.4, 0.26, { bare: true }),
+  f4: V('crossing', -2, 66, 2.0, 0.24, { bare: true }),
+  w5: V('harbor', 30, 30, 2.6, 0.32, { bare: true }),
   b1: V('crossing', -8, 30, 0.75, 0.16, { bare: true }),
   b2: V('crossing', -27, 40, 2.3, 0.14, { bare: true }),
   b3: V('crossing', 26, 33, 0.6, 0.16, { bare: true }),
@@ -93,6 +99,16 @@ window.shoot = async (name, quality = 'high') => {
   r.info.reset();
   world.draw(0.016, me, s.players, inp, true, false);
   const { calls, triangles } = r.info.render;
+  const tally = {},
+    eye = new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(world.camera.projectionMatrix, world.camera.matrixWorldInverse));
+  world.scene.traverse((o) => {
+    if (!o.isMesh || !o.visible || (o.frustumCulled && !eye.intersectsObject(o))) return;
+    const g = o.geometry,
+      n = ((g.index?.count ?? g.attributes.position.count) / 3) * (o.isInstancedMesh ? o.count : 1),
+      k = o.name.startsWith('arch') || o.name.startsWith('kit') ? o.name : o.isSkinnedMesh ? 'skin' : (o.name || o.parent?.name || o.geometry.type) + ':' + Math.round(n / 500);
+    tally[k] = (tally[k] || 0) + n;
+  });
+  if (new URLSearchParams(location.search).has('tally')) console.error('ERROR: ' + name + ' ' + Object.entries(tally).sort((a, b) => b[1] - a[1]).slice(0, 16).map(([k, n]) => k + '=' + Math.round(n / 100) / 10 + 'k').join('  '));
   return { image: r.domElement.toDataURL('image/jpeg', 0.92), calls, triangles, textures: r.info.memory.textures };
 };
 // A strip of frames from one effect, stepped by hand.

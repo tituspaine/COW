@@ -46,3 +46,12 @@ must stay free: CC0 or self-made assets, and no paid services.
 - After a deploy, open `/network-check` on the live site.
 - `src/parked.mjs` is collision shared by client and server. Change it only together with a version bump and `test/parked.test.mjs`.
 - `tools/kit`: `bakekit.py 2048 10`, then `composekit.py`. It reuses helpers from `tools/soldier`.
+
+## Lobbies and architecture (0.12.0)
+
+- Private lobbies live in lounge socket attachments (`party` in
+  `src/lounge-room.mjs`). Joining a lobby must never start a match; only
+  `party-start` from the host does.
+- `src/skyline.mjs` places the baked architecture. City roofs are playable, so
+  trim there must stay outside the walls and never block a player.
+- `scene.userData.cullKit(camera)` must run after the reflection pass.

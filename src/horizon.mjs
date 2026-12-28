@@ -1,3 +1,4 @@
+import { archReady } from './skyline.mjs';
 import { ridge } from './ridge.mjs';
 // Static silhouettes and terrain beyond the movement boundary. Coordinates and
 // colors are baked once per map. Only the canopy shader reads a wind clock.
@@ -358,7 +359,7 @@ function port(scene, rand) {
       beam([x, y + 13.25, z], [x, y + 13.55, z], 2.2, cable);
       beam([x - 5, y - 1, z], [x + 4, y - 1, z], 7.3, steel, 0.64);
     }
-    for (const x of [-30, 18]) {
+    for (const x of archReady() ? [] : [-30, 18]) {
       const y = x < 0 ? 23 : 18,
         z = s * 54;
       for (const k of [-1, 1]) {

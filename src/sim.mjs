@@ -14,7 +14,7 @@ import {
   moveIndoors,
   interiorRay,
 } from './interiors.mjs';
-export const VERSION = '0.11.1';
+export const VERSION = '0.12.0';
 // The world advances 60 times a second. Inputs and snapshots travel at 30.
 export const RATE = 60,
   TICK = 1 / RATE,

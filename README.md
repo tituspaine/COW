@@ -1,8 +1,16 @@
 # COW Mobile
 
-[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.11.1
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.12.0
 
 An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The game shell installs first. Each map is saved for offline practice the first time you play it.
+
+## 0.12.0 city and private lobbies
+
+- Waterfront streets of 4 to 6 storey buildings, baked freight sheds, ship
+  cranes, and stone trim on every building players can enter.
+- Props outside the camera are skipped, in the main view and in reflections.
+- Invites, room codes and share links open a private lobby. The host picks the
+  map and starts. Friends share a side by default and can switch.
 
 ## 0.11.0 world and feel
 

@@ -84,3 +84,7 @@ The body underneath is the MakeHuman base mesh and targets from
 https://github.com/makehumancommunity/mpfb2, released under CC0 1.0. Uniform,
 equipment, folds, paint and hand poses were made for COW. Fabric grain is
 sampled from the project's own `field.webp`.
+
+`public/arch.bin` and `arch-*.webp` (facades, sheds, roof equipment, cranes)
+were modelled and baked for this project with `tools/kit/arch.py`,
+`bakearch.py` and `composearch.py`. No outside assets are used.

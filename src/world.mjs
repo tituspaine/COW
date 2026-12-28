@@ -573,6 +573,7 @@ export class World {
     u.proj.value.multiplyMatrices(r.projectionMatrix, r.matrixWorldInverse);
     this.floor.visible = false;
     this.scene.userData.plants?.(c.position, true);
+    this.scene.userData.cullKit?.(r, true);
     this.renderer.setRenderTarget(this.rt);
     this.renderer.render(this.scene, r);
     this.renderer.setRenderTarget(null);
@@ -771,6 +772,8 @@ export class World {
     shadeWeapon(this.weaponRig, cam, this.sunTarget.lightRig);
     this.sunTarget.lightRig.moving.render(renderer, cam, this.actors, castNearby);
     this.reflection();
+    // After the reflection, which picks its own set of props.
+    this.scene.userData.cullKit?.(cam);
     this.scene.userData.plants?.(cam.position, false);
     // Low quality draws straight to the screen. Everything else is finished.
     const finished = this.quality !== 'low' && !(this.plain && this.quality === 'auto');

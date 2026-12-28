@@ -53,6 +53,8 @@ export async function walkout(world, current, audio, map, primary) {
         audio.update(dt, cast[0].p, {}, map, true, cast[0].a.userData.walk);
         world.weather.material.uniforms.time.value = now/1000;
         lightRig.moving.render(renderer,camera,actors,world.quality !== 'low');
+        camera.updateMatrixWorld();
+        scene.userData.cullKit?.(camera);
         renderer.render(scene,camera);
         if (now === start) {
           el.classList.add('arrival');

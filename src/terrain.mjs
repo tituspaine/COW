@@ -1,4 +1,5 @@
 import { furnish, kitReady } from './props.mjs';
+import { archReady, skyline } from './skyline.mjs';
 import { foliage } from './foliage.mjs';
 import { burstLight, wear, relief, skies, skyLookup } from './surface.mjs';
 import { landmarks, serviceTracks } from './landmarks.mjs';
@@ -518,7 +519,8 @@ export function terrain(scene, name) {
       }
       if (kitReady() && (container || crate)) continue;
       let col = [0xc55126, 0x24545e, 0x244c61, 0xb17647, 0x9b4333][i % 5];
-      if (house) {
+      const baked = house && archReady();
+      if (house && !baked) {
         box(x, 0, z, w, h, d, 0xf0f3f5, concrete, 5);
         box(x, h * 0.49, z, w + 0.035, h * 0.51, d + 0.035, snow ? 0x405564 : 0x475960, sheet, 3.5, 1.6);
         box(x, h, z, w + 0.55, 0.22, d + 0.55, snow ? 0xd7e2ea : dark);
@@ -533,6 +535,8 @@ export function terrain(scene, name) {
           for (let s = -w * 0.48; s < w * 0.49; s += 1.8)
             box(x + s, h + 0.15, z + side * d * 0.48, 0.055, 0.73, 0.055, trim);
         }
+      } else if (baked) {
+        box(x, 0, z, w - 0.5, h - 0.1, d - 0.5, dark);
       } else if (container) {
         box(x, 0, z, w, h, d, col, 'rusty_painted_metal', 3.25, 2.35);
         for (let k of [0.02, h - 0.14]) box(x, k, z, w + 0.08, 0.13, d + 0.08, dark);
@@ -569,7 +573,13 @@ export function terrain(scene, name) {
           );
         const sign = (u, y, q, a, b, key) =>
           wall(xx + u * dx + nx * q, zz + u * dz + nz * q, dx, dz, y, b, a, 'sign', 0xffffff, 1, 1.23, key);
-        if (house) {
+        if (baked) {
+          if (width > 7) {
+            sign(width * 0.23, 1.23, 0.19, 2.87, 0.67, i % 4);
+            sign(width * 0.23, 0.76, 0.19, 1.37, 0.32, 7);
+            panel(width * 0.23, 1.19, 0.123, 2.98, 0.76, 0.1, steel);
+          }
+        } else if (house) {
           for (let j = -width / 2 + 0.28; j < width / 2; j += 3.5) panel(j, 0, 0.05, 0.12, h, 0.13, steel);
           let wide = width > 7,
             door = -width * 0.2,
@@ -697,7 +707,7 @@ export function terrain(scene, name) {
               3,
               1.66,
             );
-        for (let x of [-30, 18]) {
+        for (let x of archReady() ? [] : [-30, 18]) {
           let z = s * 54,
             h = x < 0 ? 23 : 18;
           for (let k of [-1, 1]) {
@@ -823,6 +833,7 @@ export function terrain(scene, name) {
   foliage(scene, beds, hue, rnd(4471));
   dressStreet(scene, map, quay, photo, hue);
   furnish(scene, name, map, hue, sky, rnd(771));
+  skyline(scene, name, map, hue, sky, photo, rnd(1207));
   horizon(scene, name);
   return floor;
 }

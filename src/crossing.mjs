@@ -1,3 +1,4 @@
+import { archReady } from './skyline.mjs';
 import { kitReady } from './props.mjs';
 import { rooms } from './architecture.mjs';
 // Last Crossing. Distances in metres. Structural footprints come from the
@@ -114,7 +115,7 @@ export function buildQuay({ scene, map, rn, box, wall, face, beam, lights, floor
         beam([x + j * 2.5, sag(j), z], [x + (j + 1) * 2.5, sag(j + 1), z], 0.036, iron);
     }
     // Harbor cranes on detached piers, visible over the parapet.
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < (archReady() ? 0 : 3); i++) {
       const x = -21 - 29 * i,
         z = side * (101 + 8 * i),
         h = 17 + i * 3;

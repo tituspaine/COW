@@ -5,6 +5,7 @@ import { burstLight, skies, skyLookup } from './surface.mjs';
 import { PARKED } from './parked.mjs';
 import { BUILDINGS } from './interiors.mjs';
 let pack = null,
+  arch = null,
   loading = null;
 const sheets = {};
 const keep = (t) => ((t.userData.keep = true), t);
@@ -13,27 +14,32 @@ const sheet = (name) =>
     new T.TextureLoader().load('/' + name, (t) => ((t.anisotropy = 4), (sheets[name] = keep(t)), done()), undefined, fail),
   );
 export const kitReady = () => !!pack;
+export const archPack = () => arch;
+export const archSheet = (kind) => sheets['arch-' + kind + '.webp'];
+async function open(prefix) {
+  const [raw] = await Promise.all([
+    fetch('/' + prefix + '.bin').then((r) => {
+      if (!r.ok) throw Error(prefix + ' ' + r.status);
+      return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    }),
+    ...['color', 'normal', 'gloss'].map((k) => sheet(prefix + '-' + k + '.webp')),
+  ]);
+  const size = new DataView(raw).getUint32(0, true),
+    head = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, size))),
+    types = { i2: Int16Array, i1: Int8Array, u2: Uint16Array },
+    out = {};
+  for (const [name, m] of Object.entries(head)) {
+    const part = (k) => new types[m[k][2]](raw, 4 + size + m[k][0], m[k][1]);
+    out[name] = { p: part('p'), n: part('n'), uv: part('uv'), i: part('i'), size: m.size, q: m.q };
+  }
+  return out;
+}
+// Either pack can fail on its own. The simple shapes remain as a fallback.
 export function loadKit() {
-  return (loading ??= (async () => {
-    const [raw] = await Promise.all([
-      fetch('/kit.bin').then((r) => {
-        if (!r.ok) throw Error('kit ' + r.status);
-        return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-      }),
-      sheet('kit-color.webp'),
-      sheet('kit-normal.webp'),
-      sheet('kit-gloss.webp'),
-    ]);
-    const size = new DataView(raw).getUint32(0, true),
-      head = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, size))),
-      types = { i2: Int16Array, i1: Int8Array, u2: Uint16Array },
-      out = {};
-    for (const [name, m] of Object.entries(head)) {
-      const part = (k) => new types[m[k][2]](raw, 4 + size + m[k][0], m[k][1]);
-      out[name] = { p: part('p'), n: part('n'), uv: part('uv'), i: part('i'), size: m.size };
-    }
-    pack = out;
-  })().catch(() => {
+  return (loading ??= Promise.all([
+    open('kit').then((p) => (pack = p)),
+    open('arch').then((p) => (arch = p)),
+  ]).catch(() => {
     loading = null;
   }));
 }
@@ -152,7 +158,8 @@ export function furnish(scene, name, map, hue, sky, rn) {
       gl_FragColor=vec4(fog(c,wp),1.);
     }`,
   });
-  const pose = new T.Object3D();
+  const pose = new T.Object3D(),
+    groups = [];
   for (const [model, list] of Object.entries(places)) {
     const g = geometry(model),
       mesh = new T.InstancedMesh(g, material, list.length),
@@ -167,6 +174,49 @@ export function furnish(scene, name, map, hue, sky, rn) {
     });
     g.setAttribute('paint', new T.InstancedBufferAttribute(paint, 3));
     mesh.name = 'kit-' + model;
+    mesh.frustumCulled = false;
     scene.add(mesh);
+    const [w, h, l] = pack[model].size;
+    groups.push({
+      mesh,
+      small: Math.max(w, h, l) < 1.3,
+      all: mesh.instanceMatrix.array.slice(),
+      paint: paint.slice(),
+      balls: list.map(([x, y, z, , sx, sy, sz]) => [x, y + (h * sy) / 2, z, Math.hypot(w * sx, h * sy, l * sz) / 2]),
+      last: '',
+    });
   }
+  // One instanced draw per model, holding only what the camera can see.
+  const eye = new T.Frustum(),
+    view = new T.Matrix4(),
+    ball = new T.Sphere();
+  // Wet-road reflections skip trim and small furniture.
+  const trim = [];
+  scene.userData.cullKit = (camera, mirror = false) => {
+    if (!trim.length) scene.traverse((o) => o.name === 'arch-trim' && trim.push(o));
+    for (const o of trim) o.visible = !mirror;
+    eye.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const g of groups) {
+      let key = '';
+      const keep = [];
+      g.balls.forEach(([x, y, z, r], i) => {
+        ball.center.set(x, y, z);
+        ball.radius = r;
+        if (g.small && mirror) return;
+        if (g.small && ball.center.distanceToSquared(camera.position) > 3000) return;
+        if (eye.intersectsSphere(ball)) keep.push(i), (key += i + ',');
+      });
+      g.mesh.visible = keep.length > 0;
+      if (key === g.last || !keep.length) continue;
+      g.last = key;
+      const m = g.mesh.instanceMatrix,
+        p = g.mesh.geometry.attributes.paint;
+      keep.forEach((from, to) => {
+        m.array.set(g.all.subarray(from * 16, from * 16 + 16), to * 16);
+        p.array.set(g.paint.subarray(from * 3, from * 3 + 3), to * 3);
+      });
+      m.needsUpdate = p.needsUpdate = true;
+      g.mesh.count = keep.length;
+    }
+  };
 }
