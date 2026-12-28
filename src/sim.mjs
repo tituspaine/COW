@@ -1,5 +1,15 @@
-import { LEVEL, BREAKABLES, basementAt, nearBuilding, moveIndoors, interiorRay } from './interiors.mjs';
-export const VERSION = '0.4.0';
+import { cleanBuilds, stats } from './armory.mjs';
+import {
+  CITY,
+  BUILDINGS,
+  LEVEL,
+  BREAKABLES,
+  basementAt,
+  nearBuilding,
+  moveIndoors,
+  interiorRay,
+} from './interiors.mjs';
+export const VERSION = '0.5.0';
 export const TICK = 1 / 20,
   LIMIT = 41,
   RADIUS = 0.39,
@@ -44,11 +54,23 @@ export const CROSSING = [
   { x: 0, z: 0, radius: 5, name: 'Ticket hall', weight: 1.5 },
   { x: 31, z: 0, radius: 5, name: 'Ferry boarding', weight: 2 },
 ];
-const STAGE = 100,
-  SHUTTER_HP = 145;
+export const DISTRICT = [
+  { x: 0, z: 0, radius: 6, name: 'Ticket hall', weight: 1 },
+  { x: -23, z: -52, radius: 6, name: 'North market', weight: 1.25 },
+  { x: -62, z: 0, radius: 6, name: 'Freight exchange', weight: 1.5 },
+  { x: -23, z: 52, radius: 6, name: 'South square', weight: 1.75 },
+  { x: 19, z: 39, radius: 6, name: 'Customs yard', weight: 2 },
+  { x: 31, z: 0, radius: 6, name: 'Ferry boarding', weight: 2.5 },
+];
+const stages = (rule) => (rule === 'district' ? DISTRICT : CROSSING);
+const stageTime = (rule) => (rule === 'district' ? 80 : 100);
+const roundTime = (name, rule) => (name === 'crossing' ? stages(rule).length * stageTime(rule) : ROUND);
+const STANDARD_BOUNDS = Object.freeze({ minX: -LIMIT, maxX: LIMIT, minZ: -LIMIT, maxZ: LIMIT });
+const SHUTTER_HP = 145;
 export const MAPS = {
   crossing: {
     name: 'Last Crossing',
+    bounds: CITY,
     description: 'Storm-struck ferry terminal',
     theme: 'rain',
     blocks: [
@@ -63,9 +85,6 @@ export const MAPS = {
         [-5, side * 4.5, 4, 1.2, 1.14, 'barrier'],
         [5, side * 4.5, 4, 1.2, 1.14, 'barrier'],
         // Back-of-house buildings, ferry service equipment and loading lanes.
-        [-16.5, side * 17, 8, 10, 5.8, 'warehouse'],
-        [16.5, side * 17, 8, 10, 5.8, 'warehouse'],
-        [-35, side * 16, 7, 12, 4.7, 'warehouse'],
         [36, side * 17, 3.6, 8, 2.9, 'container'],
         [-26, side * 9, 5, 2.2, 1.15, 'barrier'],
         [28, side * 9, 5, 2.2, 1.15, 'barrier'],
@@ -78,7 +97,27 @@ export const MAPS = {
         [-10, side * 27, 7, 1.4, 2.2, 'wall'],
         [10, side * 27, 7, 1.4, 2.2, 'wall'],
         [0, side * 23, 3, 2, 1.15, 'barrier'],
+        // Freight tracks, cross streets and service roads. Approaches
+        // to each stair, shop entrance and loading door stay unobstructed.
+        [-78, side * 28, 3, 6, 2.9, 'container'],
+        [-67, side * 28, 5, 1.25, 1.2, 'barrier'],
+        [-60, side * 7, 4, 1.3, 1.1, 'barrier'],
+        [-47, side * 4, 2.8, 3, 2.1, 'crate'],
+        [-47, side * 26, 3, 7, 2.9, 'container'],
+        [-39, side * 39, 6, 1.5, 2.4, 'wall'],
+        [-43, side * 56, 3, 7, 2.9, 'container'],
+        [-66, side * 57, 6, 3, 2.9, 'container'],
+        [-53, side * 63, 3, 3, 2, 'crate'],
+        [-24, side * 44, 4, 1.3, 1.1, 'barrier'],
+        [-22, side * 60, 4, 1.3, 1.1, 'barrier'],
+        [-4, side * 42, 7, 3, 2.9, 'container'],
+        [-1, side * 61, 1.4, 6, 2.2, 'wall'],
+        [9, side * 39, 3, 3, 2, 'crate'],
+        [26, side * 39, 1.2, 5, 1.2, 'barrier'],
+        [19, side * 55, 3, 6, 2.9, 'container'],
+        [30, side * 65, 7, 1.4, 2.2, 'wall'],
       ]),
+      ...BUILDINGS.map((b) => [b.x, b.z, b.w, b.d, b.h, 'warehouse']),
     ],
   },
   harbor: {
@@ -161,7 +200,10 @@ const crossingMaps = Array.from({ length: 4 }, (_, mask) =>
       },
 );
 // Keep static visibility graphs separate from each match's breakable surfaces.
-const streets = crossingMaps.map((map) => ({ blocks: map.blocks.filter((b) => b[5] !== 'warehouse') }));
+const streets = crossingMaps.map((map) => ({
+  bounds: CITY,
+  blocks: map.blocks.filter((b) => b[5] !== 'warehouse'),
+}));
 export function matchMap(name, zone) {
   if (name !== 'crossing') return MAPS[name];
   const hp = zone?.shutters;
@@ -180,9 +222,9 @@ function firstZone(crossing, rule) {
   return crossing
     ? {
         ...neutral,
-        ...CROSSING[0],
+        ...stages(rule)[0],
         phase: 0,
-        remaining: STAGE,
+        remaining: stageTime(rule),
         held: [0, 0],
         shutters: [SHUTTER_HP, SHUTTER_HP],
         wins: [],
@@ -217,9 +259,33 @@ export function sanitizeInput(v = {}) {
     seq: Math.floor(clamp(finite(v.seq), 0, 1e9)),
   };
 }
+// Immutable 8 m bins include the one metre clearance used by spawn and
+// navigation tests. Movement looks up a few nearby shapes, even in a full city.
+const obstacleBins = new WeakMap();
+const sector = (n) => Math.floor(n / 8);
+const emptyBin = [];
+for (const map of [...crossingMaps, ...streets]) {
+  const cells = new Map();
+  for (const block of map.blocks) {
+    const [x, z, w, d] = block;
+    for (let i = sector(x - w * 0.5 - 1); i <= sector(x + w * 0.5 + 1); i++) {
+      for (let j = sector(z - d * 0.5 - 1); j <= sector(z + d * 0.5 + 1); j++) {
+        const k = i * 64 + j;
+        if (!cells.has(k)) cells.set(k, []);
+        cells.get(k).push(block);
+      }
+    }
+  }
+  obstacleBins.set(map.blocks, cells);
+}
+function obstacles(map, x, z) {
+  const bins = obstacleBins.get(map.blocks);
+  return bins ? bins.get(sector(x) * 64 + sector(z)) || emptyBin : map.blocks;
+}
 export function blocked(x, z, map, r = RADIUS) {
-  if (Math.abs(x) > LIMIT - r || Math.abs(z) > LIMIT - r) return true;
-  for (const b of map.blocks)
+  const edges = map.bounds || STANDARD_BOUNDS;
+  if (x < edges.minX + r || x > edges.maxX - r || z < edges.minZ + r || z > edges.maxZ - r) return true;
+  for (const b of r <= 1 ? obstacles(map, x, z) : map.blocks)
     if (Math.abs(x - b[0]) < b[2] * 0.5 + r - 1e-7 && Math.abs(z - b[1]) < b[3] * 0.5 + r - 1e-7) return true;
   return false;
 }
@@ -229,7 +295,12 @@ function clipAxis(x, z, delta, map, axis) {
   const origin = axis ? z : x,
     other = axis ? x : z,
     sign = Math.sign(delta);
-  let end = clamp(origin + delta, -LIMIT + RADIUS, LIMIT - RADIUS);
+  const edges = map.bounds || STANDARD_BOUNDS;
+  let end = clamp(
+    origin + delta,
+    (axis ? edges.minZ : edges.minX) + RADIUS,
+    (axis ? edges.maxZ : edges.maxX) - RADIUS,
+  );
   for (const b of map.blocks) {
     if (Math.abs(other - b[1 - axis]) >= b[3 - axis] * 0.5 + RADIUS - 1e-7) continue;
     const plane = b[axis] - sign * (b[2 + axis] * 0.5 + RADIUS);
@@ -272,7 +343,9 @@ export function move(p, input, map, dt) {
     !input.reload &&
     !p.reloading
   );
-  const speed = p.crouch ? 2.45 : p.aim ? 2.95 : p.sprint ? 6.65 : 4.55;
+  const speed =
+    (p.crouch ? 2.45 : p.aim ? 2.95 : p.sprint ? 6.65 : 4.55) *
+    (p.build ? stats(WEAPONS[p.weapon], p.build).mobility : 1);
   const sin = Math.sin(input.yaw),
     cos = Math.cos(input.yaw);
   const ex = p.slide ? 0 : (input.x * cos - input.z * sin) * speed,
@@ -356,19 +429,28 @@ export function wallDistance(x, z, dx, dz, map) {
   for (const b of map.blocks) n = Math.min(n, rayBox(x, z, dx, dz, b));
   return n;
 }
-function boundary(x, z, dx, dz) {
+function boundary(x, z, dx, dz, edges = STANDARD_BOUNDS) {
   return Math.min(
-    dx === 0 ? Infinity : (Math.sign(dx) * 41.75 - x) / dx,
-    dz === 0 ? Infinity : (Math.sign(dz) * 41.75 - z) / dz,
+    dx === 0 ? Infinity : ((dx > 0 ? edges.maxX + 0.75 : edges.minX - 0.75) - x) / dx,
+    dz === 0 ? Infinity : ((dz > 0 ? edges.maxZ + 0.75 : edges.minZ - 0.75) - z) / dz,
   );
 }
 export function sightDistance(x, y, z, dx, slope, dz, map, max = 100, contact = null, seeGlass = false) {
-  const edge = boundary(x, z, dx, dz);
+  const edge = boundary(x, z, dx, dz, map.bounds);
   if (map === MAPS.crossing) map = matchMap('crossing');
   let ground = slope < 0 && y >= 0 ? -y / slope : Infinity;
   if (map.street && ground < max && basementAt(x + ground * dx, z + ground * dz)) ground = Infinity;
   let n = Math.min(max, ground, y + slope * edge <= 2.5 ? edge : Infinity);
-  for (const b of (map.street || map).blocks) n = Math.min(n, rayBox(x, z, dx, dz, b, 0, y, slope));
+  const ex = dx * n * 0.5,
+    ez = dz * n * 0.5,
+    cx = x + ex,
+    cz = z + ez,
+    rx = Math.abs(ex),
+    rz = Math.abs(ez);
+  for (const b of (map.street || map).blocks) {
+    if (Math.abs(cx - b[0]) > rx + b[2] * 0.5 || Math.abs(cz - b[1]) > rz + b[3] * 0.5) continue;
+    n = Math.min(n, rayBox(x, z, dx, dz, b, 0, y, slope));
+  }
   return map.street ? interiorRay(x, y, z, dx, slope, dz, map, n, contact, seeGlass) : n;
 }
 export function lineOfSight(a, b, map) {
@@ -412,24 +494,27 @@ export function createMatch(
   rule = 'engagement',
   difficulty = 'regular',
 ) {
+  const district = mapName === 'crossing' && rule === 'district';
   return {
     matchId: crypto.randomUUID(),
     mapName: validKey(MAPS, mapName) ? mapName : 'harbor',
     drops: [],
     dropSerial: 0,
     damageToFixtures: new Map(),
-    mode,
+    mode: district && mode === 'solo' ? 'offline' : mode,
     rule:
       mapName === 'crossing'
-        ? 'crossing'
+        ? district
+          ? 'district'
+          : 'crossing'
         : ['control', 'arsenal', 'confirmed', 'patrol', 'precision'].includes(rule)
           ? rule
           : 'engagement',
     difficulty: validKey(DIFFICULTY, difficulty) ? difficulty : 'regular',
     zone: firstZone(mapName === 'crossing', rule),
-    botCount: clamp(Math.floor(finite(bots)), 0, 9),
+    botCount: district ? clamp(Math.floor(finite(bots)), 11, 23) : clamp(Math.floor(finite(bots)), 0, 9),
     players: new Map(),
-    time: mapName === 'crossing' ? STAGE * CROSSING.length : ROUND,
+    time: roundTime(mapName, rule),
     score: [0, 0],
     events: [],
     round: 1,
@@ -444,7 +529,7 @@ function teams(m, bots = true) {
   for (const q of m.players.values()) if (bots || !q.bot) counts[q.team]++;
   return counts;
 }
-export function addPlayer(m, id, name, weapon = 'VELA', bot = false, preferredTeam) {
+export function addPlayer(m, id, name, weapon = 'VELA', bot = false, preferredTeam, builds = {}) {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(id) || m.players.has(id))
     throw new Error('Invalid player ID');
   const counts = teams(m, bot);
@@ -462,6 +547,8 @@ export function addPlayer(m, id, name, weapon = 'VELA', bot = false, preferredTe
       m.rule === 'precision' ? 'TERN' : m.rule !== 'arsenal' && validKey(WEAPONS, weapon) ? weapon : 'VELA',
     bot,
     kills: 0,
+    humanKills: 0,
+    builds: cleanBuilds(builds),
     deaths: 0,
     confirms: 0,
     denies: 0,
@@ -476,14 +563,35 @@ export function addPlayer(m, id, name, weapon = 'VELA', bot = false, preferredTe
   respawn(m, p);
   return p;
 }
+// Spawn lines move with the active frontline. Market rounds reverse
+// the axis, avoiding an edge spawn with no matching route for the other side.
+const spawnLines = new Map();
+function districtSpawns(zone, side, map) {
+  const key = zone.phase * 2 + (side > 0 ? 1 : 0);
+  if (spawnLines.has(key)) return spawnLines.get(key);
+  const across = zone.phase === 1 || zone.phase === 3;
+  const slots = [];
+  for (const depth of [26, 32, 22, 37])
+    for (let lateral = -18; lateral <= 18; lateral += 4) {
+      const x = zone.x + (across ? depth * side : lateral),
+        z = zone.z + (across ? lateral : depth * side);
+      if (!blocked(x, z, map, 1)) slots.push([x, z]);
+    }
+  spawnLines.set(key, slots);
+  return slots;
+}
 function respawn(m, p) {
+  p.build = p.builds[p.weapon];
   const map = matchMap(m.mapName, m.zone),
     side = p.team ? -1 : 1;
   let best = -Infinity,
     x = 0,
     z = 36 * side;
-  for (const s of SPAWNS) {
-    const pos = { x: m.rule === 'crossing' ? s[0] : s[0] * side, z: s[1] * side };
+  const district = m.rule === 'district';
+  for (const s of district ? districtSpawns(m.zone, side, map) : SPAWNS) {
+    const pos = district
+      ? { x: s[0], z: s[1] }
+      : { x: m.mapName === 'crossing' ? s[0] : s[0] * side, z: s[1] * side };
     if (blocked(pos.x, pos.z, map)) continue;
     let enemy = 65,
       ally = 9,
@@ -501,7 +609,9 @@ function respawn(m, p) {
       Math.min(enemy, 25) +
       ally * 1.6 -
       threat -
-      Math.abs(pos.x - (m.zone.x || 0)) * (m.rule === 'crossing' ? 0.36 : 0.14) +
+      (district
+        ? Math.abs(dist(pos, m.zone) - 29) * 0.5
+        : Math.abs(pos.x - (m.zone.x || 0)) * (m.mapName === 'crossing' ? 0.36 : 0.14)) +
       Math.random() * 2;
     if (score > best) {
       best = score;
@@ -509,7 +619,9 @@ function respawn(m, p) {
       z = pos.z;
     }
   }
-  const yaw = Math.atan2(m.rule === 'crossing' ? x - m.zone.x : x * 0.55, z);
+  const yaw = district
+    ? Math.atan2(x - m.zone.x, z - m.zone.z)
+    : Math.atan2(m.mapName === 'crossing' ? x - m.zone.x : x * 0.55, z);
   Object.assign(p, {
     x,
     z,
@@ -526,7 +638,7 @@ function respawn(m, p) {
     landSpeed: 0,
     breakThrough: null,
     hp: 100,
-    ammo: WEAPONS[p.weapon].mag,
+    ammo: stats(WEAPONS[p.weapon], p.build).mag,
     cooldown: 0,
     reloading: 0,
     recoil: 0,
@@ -570,7 +682,9 @@ export function syncBots(m) {
   const human = teams(m, false),
     total = teams(m),
     people = human[0] + human[1];
-  const size = m.botCount ? Math.min(10, Math.max(people, m.botCount + 1, 2 * Math.max(...human))) : people;
+  const size = m.botCount
+    ? Math.min(m.rule === 'district' ? 24 : 10, Math.max(people, m.botCount + 1, 2 * Math.max(...human)))
+    : people;
   const target =
     m.mode === 'solo' ? [human[0], m.botCount] : [clamp(Math.ceil(size / 2), human[0], size - human[1]), 0];
   if (m.mode !== 'solo') target[1] = size - target[0];
@@ -579,7 +693,32 @@ export function syncBots(m) {
       m.players.delete(q.id);
       total[q.team]--;
     }
-  const names = ['Kestrel', 'Morrow', 'Vale', 'Rook', 'Mica', 'Aster', 'Lynx', 'Voss', 'Gale'];
+  const names = [
+    'Kestrel',
+    'Morrow',
+    'Vale',
+    'Rook',
+    'Mica',
+    'Aster',
+    'Lynx',
+    'Voss',
+    'Gale',
+    'Anchor',
+    'Tern',
+    'Regent',
+    'Ibis',
+    'Slate',
+    'Ridge',
+    'Sable',
+    'Drake',
+    'Sawyer',
+    'Blair',
+    'Night',
+    'Pike',
+    'Owl',
+    'Cinder',
+    'Bishop',
+  ];
   for (let side = 0; side <= 1; side++)
     while (total[side] < target[side]) {
       const n = m.botSerial++,
@@ -598,7 +737,15 @@ const navigation = new WeakMap();
 function clearRoute(a, b, map) {
   const dx = b.x - a.x,
     dz = b.z - a.z;
-  for (const block of map.blocks) if (rayBox(a.x, a.z, dx, dz, block, RADIUS - 1e-6) < 1) return false;
+  // Reject remote buildings before the more expensive swept-ray test.
+  const x = (a.x + b.x) * 0.5,
+    z = (a.z + b.z) * 0.5,
+    w = Math.abs(dx) * 0.5 + RADIUS,
+    d = Math.abs(dz) * 0.5 + RADIUS;
+  for (const block of map.blocks) {
+    if (Math.abs(x - block[0]) > w + block[2] * 0.5 || Math.abs(z - block[1]) > d + block[3] * 0.5) continue;
+    if (rayBox(a.x, a.z, dx, dz, block, RADIUS - 1e-6) < 1) return false;
+  }
   return true;
 }
 function corners(map) {
@@ -614,7 +761,11 @@ function corners(map) {
     for (let j = i + 1; j < nodes.length; j++) {
       const a = nodes[i],
         b = nodes[j];
-      if (!clearRoute(a, b, map)) continue;
+      if (
+        (map.bounds === CITY && (Math.abs(a.x - b.x) > 26 || Math.abs(a.z - b.z) > 26)) ||
+        !clearRoute(a, b, map)
+      )
+        continue;
       const d = dist(a, b);
       a.links.push([j, d]);
       b.links.push([i, d]);
@@ -632,7 +783,10 @@ export function routeTo(start, goal, map) {
   const priority = new Float32Array(n).fill(Infinity),
     closed = new Uint8Array(n);
   for (let i = 0; i < n; i++)
-    if (clearRoute(start, nodes[i], map)) {
+    if (
+      (!map.bounds || (Math.abs(start.x - nodes[i].x) <= 26 && Math.abs(start.z - nodes[i].z) <= 26)) &&
+      clearRoute(start, nodes[i], map)
+    ) {
       cost[i] = dist(start, nodes[i]);
       priority[i] = cost[i] + dist(nodes[i], goal);
     }
@@ -667,7 +821,7 @@ export function routeTo(start, goal, map) {
 }
 function patrol(m, p, brain, map) {
   const side = p.team ? -1 : 1;
-  if (m.rule === 'crossing') {
+  if (m.mapName === 'crossing') {
     const a = brain.phase + brain.lane * 2.09;
     return { x: m.zone.x + Math.cos(a) * 2.4, z: m.zone.z + Math.sin(a) * 2.4 };
   }
@@ -712,6 +866,7 @@ function scan(m, p, brain, map, level) {
     heard;
   for (const q of m.players.values()) {
     if (q.team === p.team || q.hp <= 0 || q.protect > 0 || q.disconnected) continue;
+    if (Math.abs(p.x - q.x) > 44 || Math.abs(p.z - q.z) > 44) continue;
     const d = dist(p, q);
     if (d > 44) continue;
     const audible = m.tick - q.lastShot < 20 && d < 25;
@@ -849,7 +1004,7 @@ function botInput(m, p, map, dt) {
   const destination = raidTarget(m, p, dt);
   const target = m.players.get(brain.target);
   const t = m.tick * TICK + brain.phase;
-  const push = (m.rule === 'crossing' || m.rule === 'patrol') && dist(p, m.zone) > 7 && brain.lane !== 2;
+  const push = (m.mapName === 'crossing' || m.rule === 'patrol') && dist(p, m.zone) > 7 && brain.lane !== 2;
   if (
     target &&
     target.hp > 0 &&
@@ -890,12 +1045,18 @@ function botInput(m, p, map, dt) {
     return advanceRaid(p, destination, {
       yaw,
       pitch: p.pitch * 0.77,
-      reload: p.ammo < WEAPONS[p.weapon].mag * 0.25,
+      reload: p.ammo < stats(WEAPONS[p.weapon], p.build).mag * 0.25,
     });
   }
   // A sealed shutter on the direct route is a destructible obstacle. Bots
   // can also take either open entrance when approaching from north or south.
-  if (m.rule === 'crossing' && m.zone.phase > 0 && dist(p, m.zone) > 6) {
+  if (
+    m.mapName === 'crossing' &&
+    (m.zone.shutters[0] || m.zone.shutters[1]) &&
+    Math.abs(p.x) < 38 &&
+    Math.abs(p.z) < 29 &&
+    dist(p, m.zone) > 6
+  ) {
     const yaw = bearing(p, m.zone),
       dx = -Math.sin(yaw),
       dz = -Math.cos(yaw);
@@ -918,7 +1079,7 @@ function botInput(m, p, map, dt) {
     !push &&
     brain.remember > 0 &&
     brain.lastSeen &&
-    (m.rule !== 'crossing' || dist(brain.lastSeen, m.zone) < 12) &&
+    (m.mapName !== 'crossing' || dist(brain.lastSeen, m.zone) < 12) &&
     brain.lastSeen;
   let tag = null,
     bestTag = 28;
@@ -934,8 +1095,11 @@ function botInput(m, p, map, dt) {
   const close = dist(p, goal) < 1;
   if (close) {
     if (hunt) brain.remember = 0;
-    else if (m.rule === 'control' || m.rule === 'crossing' || m.rule === 'patrol')
-      return sanitizeInput({ yaw: angle(p.yaw + dt * 0.8), reload: p.ammo < WEAPONS[p.weapon].mag * 0.6 });
+    else if (m.rule === 'control' || m.mapName === 'crossing' || m.rule === 'patrol')
+      return sanitizeInput({
+        yaw: angle(p.yaw + dt * 0.8),
+        reload: p.ammo < stats(WEAPONS[p.weapon], p.build).mag * 0.6,
+      });
     else {
       brain.search++;
       brain.waypoint = null;
@@ -964,7 +1128,7 @@ function botInput(m, p, map, dt) {
     x: Math.sin(offset),
     z: Math.cos(offset),
     sprint: dist(p, aim) > 3.8 && !hunt,
-    reload: p.ammo < WEAPONS[p.weapon].mag * 0.38,
+    reload: p.ammo < stats(WEAPONS[p.weapon], p.build).mag * 0.38,
   });
 }
 // Only server-measured RTT may enlarge the interpolation allowance. Keep
@@ -1045,7 +1209,7 @@ function damageFixture(m, p, part, damage) {
   });
 }
 function shoot(m, p, map) {
-  const w = WEAPONS[p.weapon];
+  const w = stats(WEAPONS[p.weapon], p.build);
   p.ammo--;
   p.cooldown += w.delay;
   p.firing = 0.1;
@@ -1076,7 +1240,7 @@ function shoot(m, p, map) {
     victim = q;
     contact = h;
   }
-  p.recoil = Math.min(1.7, p.recoil + (p.weapon === 'TERN' ? 0.85 : 0.41));
+  p.recoil = Math.min(1.7, p.recoil + (p.weapon === 'TERN' ? 0.85 : 0.41) * w.recoil);
   const e = {
     type: 'shot',
     id: p.id,
@@ -1107,7 +1271,7 @@ function shoot(m, p, map) {
       damageFixture(m, p, piece, w.damage);
       return;
     }
-    if (m.rule === 'crossing' && e.surface === 'wall') {
+    if (m.mapName === 'crossing' && e.surface === 'wall') {
       for (let index = 0; index < 2; index++) {
         const door = MAPS.crossing.blocks[index];
         if (!m.zone.shutters[index] || Math.abs(rayBox(p.x, p.z, dx, dz, door, 0, y, slope) - nearest) > 1e-6)
@@ -1140,10 +1304,17 @@ function shoot(m, p, map) {
   victim.hp -= e.damage;
   victim.regen = 5;
   if (victim.hp <= 0) {
-    victim.dead = 3 - 0.4 * (m.zone.wins?.filter((team) => team === victim.team).length || 0);
+    // A six-stage District game would snowball with a permanent bonus.
+    // Only the previous sector supplies reinforcements on the next front.
+    const advantage =
+      m.rule === 'district'
+        ? Number(m.zone.wins.at(-1) === victim.team)
+        : m.zone.wins?.filter((team) => team === victim.team).length || 0;
+    victim.dead = 3 - 0.4 * advantage;
     victim.bufferedShot = null;
     victim.deaths++;
     p.kills++;
+    if (!p.bot && !victim.bot) p.humanKills++;
     if (m.rule === 'engagement' || m.rule === 'arsenal' || m.rule === 'precision') m.score[p.team]++;
     if (m.rule === 'confirmed') {
       m.drops.push({ id: ++m.dropSerial, x: victim.x, y: 0, z: victim.z, team: victim.team, ttl: 25 });
@@ -1160,7 +1331,8 @@ function shoot(m, p, map) {
     });
     if (m.rule === 'arsenal') {
       p.weapon = ['VELA', 'ARK', 'TERN'][p.kills % 3];
-      p.ammo = WEAPONS[p.weapon].mag;
+      p.build = p.builds[p.weapon];
+      p.ammo = stats(WEAPONS[p.weapon], p.build).mag;
       p.reloading = 0;
       p.cooldown = 0.32;
       p.recoil = 0;
@@ -1234,18 +1406,23 @@ function zoneControl(m, dt) {
     }
     return;
   }
-  if (m.rule !== 'crossing') return;
+  if (m.mapName !== 'crossing') return;
   zone.remaining = Math.max(0, zone.remaining - dt);
   if (zone.remaining > 1e-7) return;
   const delta = zone.held[0] - zone.held[1],
     winner = Math.abs(delta) < 1e-7 ? -1 : delta > 0 ? 0 : 1;
   zone.wins.push(winner);
-  if (zone.phase + 1 === CROSSING.length) {
+  if (zone.phase + 1 === stages(m.rule).length) {
     zone.remaining = 0;
     return;
   }
   zone.phase++;
-  Object.assign(zone, CROSSING[zone.phase], { held: [0, 0], remaining: STAGE, owner: -1, contested: false });
+  Object.assign(zone, stages(m.rule)[zone.phase], {
+    held: [0, 0],
+    remaining: stageTime(m.rule),
+    owner: -1,
+    contested: false,
+  });
   m.events.push({ type: 'phase', phase: zone.phase, winner, x: zone.x, z: zone.z, name: zone.name });
   for (const p of m.players.values())
     if (p.bot) {
@@ -1261,14 +1438,15 @@ export function advance(m, dt = TICK) {
     if (m.finished < 1e-7) {
       m.finished = 0;
       m.round++;
-      m.time = m.rule === 'crossing' ? STAGE * CROSSING.length : ROUND;
+      m.time = roundTime(m.mapName, m.rule);
       m.score = [0, 0];
       m.points = [0, 0];
-      m.zone = firstZone(m.rule === 'crossing', m.rule);
+      m.zone = firstZone(m.mapName === 'crossing', m.rule);
       m.damageToFixtures.clear();
       m.drops = [];
       for (const p of m.players.values()) {
         p.kills = 0;
+        p.humanKills = 0;
         p.denies = 0;
         p.confirms = 0;
         if (m.rule === 'arsenal') p.weapon = 'VELA';
@@ -1281,7 +1459,7 @@ export function advance(m, dt = TICK) {
   }
   m.time = Math.max(0, m.time - dt);
   if (m.time < 1e-7) m.time = 0;
-  if (m.rule === 'crossing') investigate(m, map);
+  if (m.mapName === 'crossing') investigate(m, map);
   // Snapshot everyone before motion, then resolve shots from the same time slice.
   for (const p of m.players.values()) {
     if (p.hp <= 0) {
@@ -1303,7 +1481,7 @@ export function advance(m, dt = TICK) {
     p.cooldown = p.cooldown > 0 ? p.cooldown - dt : 0;
     if (p.regen > 0) p.regen = Math.max(0, p.regen - dt);
     else if (p.hp < 100) p.hp = Math.min(100, p.hp + dt * 20);
-    const w = WEAPONS[p.weapon];
+    const w = stats(WEAPONS[p.weapon], p.build);
     if (p.reloading > 0) {
       p.reloading -= dt;
       if (p.reloading <= 1e-7) {
@@ -1364,11 +1542,11 @@ export function advance(m, dt = TICK) {
     if (p.trigger) shoot(m, p, map);
     p.trigger = false;
   }
-  if (m.rule === 'control' || m.rule === 'crossing' || m.rule === 'patrol') zoneControl(m, dt);
+  if (m.rule === 'control' || m.mapName === 'crossing' || m.rule === 'patrol') zoneControl(m, dt);
   if (m.rule === 'confirmed') collectDrops(m, dt, map);
   if (
     !m.time ||
-    (m.rule !== 'crossing' &&
+    (m.mapName !== 'crossing' &&
       Math.max(...m.score) >=
         (m.rule === 'control'
           ? 60
@@ -1408,7 +1586,7 @@ export function snapshot(m) {
     time: round3(m.time),
     score: [...m.score],
     zone:
-      m.rule === 'crossing'
+      m.mapName === 'crossing'
         ? {
             ...m.zone,
             held: m.zone.held.map(round3),
@@ -1453,6 +1631,7 @@ export function snapshot(m) {
       sprint: p.sprint,
       voice: p.voice,
       weapon: p.weapon,
+      build: p.build,
       seq: p.seq,
       jumpHeld: p.jumpHeld,
       slide: round3(p.slide),

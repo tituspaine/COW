@@ -120,7 +120,7 @@ $('start').onclick = async () => {
       },
     },
   }));
-  transport.start({ room, map: 'crossing', rule: 'crossing', name: 'Pair test', weapon: 'VELA' });
+  transport.start({ room, map: 'crossing', rule: 'district', name: 'Pair test', weapon: 'VELA' });
   test.stopwatch = setInterval(() => {
     const now = performance.now();
     if (now - start > 180000) {

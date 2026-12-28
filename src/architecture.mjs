@@ -3,29 +3,27 @@
 import * as T from 'three';
 import { BUILDINGS, BREAKABLES, LEVEL } from './interiors.mjs';
 
-export const floorCutout = BUILDINGS.map(
-  (b) =>
-    'if(all(lessThan(abs(uv-vec2(' +
-    b.x.toFixed(2) +
-    ',' +
-    b.z.toFixed(2) +
-    ')),vec2(' +
-    (b.w / 2 - 0.025).toFixed(3) +
-    ',' +
-    (b.d / 2 - 0.025).toFixed(3) +
-    '))))discard;',
-).join('\n');
-
-export function rooms({ scene, photo, box, beam, lights, sign }) {
+export function rooms({ scene, photo, box, beam, lights, sign, front }) {
   const interior = photo('interior');
   const material = new T.ShaderMaterial({
-    uniforms: { albedo: { value: interior }, cement: { value: photo('concrete_slab_wall_02') } },
+    uniforms: {
+      fittings: { value: photo('fittings') },
+      market: { value: photo('market') },
+      albedo: { value: interior },
+      cement: { value: photo('concrete_slab_wall_02') },
+    },
     vertexShader: `attribute vec3 shade; attribute float tile;varying vec3 light;varying vec2 st;varying float kind;varying vec3 pos;
    void main(){pos=position;light=shade;st=uv;kind=tile;
     gl_Position=projectionMatrix*viewMatrix*vec4(pos,1.);}`,
-    fragmentShader: `varying vec3 light;varying vec2 st;varying float kind;varying vec3 pos;uniform sampler2D albedo,cement;
+    fragmentShader: `varying vec3 light;varying vec2 st;varying float kind;varying vec3 pos;uniform sampler2D albedo,cement,market,fittings;
     void main(){vec3 c;
-      if(kind>2.5)c=texture2D(cement,st).rgb;
+      if(kind>5.5){
+        vec2 uv=vec2(kind>6.5?.5:0.,.5)+.004+fract(st)*.492;
+        c=textureGrad(fittings,uv,dFdx(st)*.492,dFdy(st)*.492).rgb;
+      }else if(kind>3.5){
+        vec2 uv=vec2(kind>4.5?.5:0.,.5)+.004+fract(st)*.492;
+        c=textureGrad(market,uv,dFdx(st)*.492,dFdy(st)*.492).rgb;
+      }else if(kind>2.5)c=texture2D(cement,st).rgb;
       else{
         vec2 base=kind<.5?vec2(0.,.5):kind<1.5?vec2(.5,.5):vec2(0.);
         vec2 uv=base+.006+fract(st)*.488;
@@ -67,13 +65,19 @@ export function rooms({ scene, photo, box, beam, lights, sign }) {
         const step = p.kind === 'step',
           floor = p.kind === 'floor',
           roof = floor && p.y > 6;
-        let tex = outer ? 0 : 1;
+        let tex = outer ? [0, 4, 5, 4, 0, 5, 4][b.id % 7] : 1;
         if (ny || floor || step || p.kind === 'rail') tex = 3;
         if ((floor && ny > 0 && !roof && !sub) || (step && !sub)) tex = 2;
         const facing = nx ? -nx * z : nz * x;
         let U = (ny ? x : facing) / (tex === 0 ? 2.95 : 3.25),
           V = ny ? z / 3.25 : y / (tex === 0 ? 2.95 : 3.2);
-        if (tex === 1) V = 0.015 + 0.97 * V + 0.03 * Math.floor((p.y + 0.02) / LEVEL);
+        if (tex === 1 && !upper) {
+          // Ground floors are tiled in the freight ward, with walnut panels
+          // in the old boarding houses. Upper storeys keep their own finishes.
+          if (sub || X < -45 || (p.y < LEVEL && b.id % 3 === 1)) tex = 6;
+          else if ((Math.abs(Z) > 46 && p.y >= LEVEL) || b.id % 4 === 0) tex = 7;
+        }
+        if (tex === 1 || tex > 5) V = 0.015 + 0.97 * V + 0.03 * Math.floor((p.y + 0.02) / LEVEL);
         uv.push(U, V);
         tile.push(tex);
         const edge = Math.min(W - Math.abs(x - X), D - Math.abs(z - Z));
@@ -90,7 +94,7 @@ export function rooms({ scene, photo, box, beam, lights, sign }) {
           (floor && top ? Math.min(1, 0.68 + Math.max(edge, 0) * 0.25) : 1) *
           (ny < 0 ? 0.74 : 1) *
           (ny === 0 && faces.getY(i) < 0 && !step ? 0.78 : 1);
-        const v = light * ao;
+        const v = light * ao * (tex === 4 ? 0.85 : tex === 7 ? 1.39 : 1);
         const warm = outer ? 0 : b.id % 3 === 1 ? 0.04 : 0.105;
         shade.push(
           v * (1 + warm) + glow,
@@ -163,10 +167,35 @@ export function rooms({ scene, photo, box, beam, lights, sign }) {
       box(X + s * W, 0.0, Z, 0.14, 0.28, D * 2, 0x71756f, 'concrete_wall_007', 2, 1.26);
     }
     const enter = Z - side * D;
+    // Shallow display cases on solid wall panels beside the open street door.
+    const retail = Math.abs(Z) > 46 || (b.id % 4 === 0 && !b.basement);
+    if (retail) {
+      const span = W - 2.12;
+      for (const j of [-1, 1]) {
+        const x = X + j * (1.74 + span * 0.5),
+          z = enter - side * 0.051,
+          col = b.id % 2 ? 0x154135 : 0x692c23;
+        front(x, z, -side, 0, 0.12, span, 2.34, 2 + (b.id % 2), 1.49, 'market');
+        for (const i of [-1, 1]) box(x + i * span * 0.5, 0.07, z, 0.079, 2.52, 0.116, col);
+        box(x, 0.04, z, span + 0.05, 0.11, 0.14, 0xb3a285);
+        box(x, 2.49, z - side * 0.34, span + 0.13, 0.12, 0.83, col);
+        for (let i = 0; i < 9; i++)
+          box(
+            x + (span * (i - 4)) / 9,
+            2.34,
+            z - side * 0.735,
+            span / 9 + 0.004,
+            0.21,
+            0.059,
+            i % 2 ? col : 0xe1cb9c,
+          );
+        box(x, 2.42, z - side * 0.24, span * 0.83, 0.054, 0.12, 0xffd895, '', 1, 1.65);
+      }
+    }
     box(X, 2.68, enter - side * 0.28, 3.28, 0.12, 0.68, accent);
     box(X, 2.57, enter - side * 0.61, 3.33, 0.19, 0.078, accent);
     box(X, 2.55, enter - side * 0.632, 3.35, 0.04, 0.089, 0xcfc4a9);
-    sign(X, 2.747, enter - side * 0.055, -side, 0, 2.79, 0.363, [8, 15, 4, 12, 5, 6][b.id]);
+    sign(X, 2.747, enter - side * 0.055, -side, 0, 2.79, 0.363, [8, 15, 4, 12, 5, 6][b.id % 6]);
     for (let y = b.basement ? -3.2 : 0; y < 6; y += LEVEL) {
       const sX = b.stairX - 0.79;
       beam([sX, y + 0.92, Z + 2.39], [sX, y + 4.12, Z - 2.39], 0.045, 0x87684b);
@@ -182,11 +211,45 @@ export function rooms({ scene, photo, box, beam, lights, sign }) {
         for (let k = -5; k < 6; k++)
           box(place - 0.036, y + 0.125, Z + s * 2.29 + k * 0.119, 0.08, 0.418, 0.066, 0x6e7569);
         const zz = Z + s * 0.093;
-        const xx = X + 2.31;
-        box(xx, y + 1.09, zz, 1.32, 1.17, 0.058, 0x543c2a);
-        box(xx, y + 1.15, zz + s * 0.035, 1.22, 1.05, 0.032, 0xdec7a6, 'plywood', 1.7, 1.18);
-        for (let j = -1; j <= 1; j++)
-          box(xx + j * 0.342, y + 1.374, zz + s * 0.071, 0.276, 0.472, 0.016, j === 0 ? 0x79877b : 0xb1ad98);
+        const xx = X + (W + 0.87) * 0.5;
+        if (y < 0 || X < -45 || (b.id + Math.sign(y) + (s > 0 ? 1 : 0)) % 3 !== 1) {
+          const ind = y < 0 || X < -45 || b.id % 3 === 1,
+            span = Math.min(2.53, W - 1.59);
+          const height = ind ? 2.07 : 2.49,
+            base = ind ? 0.32 : 0.095,
+            trim = ind ? 0x434d4d : 0x452517;
+          front(xx, zz + s * 0.085, s, 0, base, span, height, ind ? 3 : 2, ind ? 1.2 : 1.48, 'fittings');
+          for (const j of [-1, 1]) {
+            box(xx + j * span * 0.5, base, zz + s * 0.038, 0.082, height, 0.16, trim);
+            box(xx, base + (j > 0 ? height : 0), zz + s * 0.062, span + 0.15, 0.068, 0.19, trim);
+          }
+          if (ind)
+            box(
+              xx + span * 0.296,
+              base + height * 0.52,
+              zz + s * 0.103,
+              0.073,
+              0.034,
+              0.043,
+              0xff9f3b,
+              '',
+              1,
+              2.1,
+            );
+        } else {
+          box(xx, y + 1.09, zz, 1.32, 1.17, 0.058, 0x543c2a);
+          box(xx, y + 1.15, zz + s * 0.035, 1.22, 1.05, 0.032, 0xdec7a6, 'plywood', 1.7, 1.18);
+          for (let j = -1; j <= 1; j++)
+            box(
+              xx + j * 0.342,
+              y + 1.374,
+              zz + s * 0.071,
+              0.276,
+              0.472,
+              0.016,
+              j === 0 ? 0x79877b : 0xb1ad98,
+            );
+        }
         sign(X - 0.42, y + 2.665, Z + s * 0.084, s, 0, 2.015, 0.29, y < 0 ? 4 : y === 0 ? 5 : 7);
       }
     }

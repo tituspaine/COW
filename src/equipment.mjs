@@ -1,5 +1,6 @@
 // Local-space geometry is batched by moving part. A rig is reused on subsequent spawns.
 import * as T from 'three';
+import { cleanBuild, stats } from './armory.mjs';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { WEAPONS, angle, clamp } from './sim.mjs';
 const { PI, sin, cos, abs, max, min } = Math,
@@ -79,6 +80,7 @@ class Batch {
     else for (let i = 0; i < p.count; i++) this.indices.push(start + i);
   }
   box(c, x, y, z, w, h, d, r = 0, rot = null, f = 0.38) {
+    if (this.coating && c === this.coating[0]) f = this.coating[2];
     let shape = unit;
     if (this.distant && min(w, h, d) < 0.024 && max(w, h, d) < 0.32) return;
     if (r && !this.distant) {
@@ -224,7 +226,7 @@ function surface() {
     vec3 g=texture2D(grit,uv0).rgb;
     vec3 d=texture2D(grit,uv0*.225).rgb;
     vec3 n=normalize(N);vec3 v=normalize(V);
-    float metal=max(gloss,0.);
+    float metal=gloss< -1.5?.38:max(gloss,0.);
     float fabric=1.-smoothstep(.10,.25,metal);
     float grain=(g.r-.5)*.28+(d.r-.5)*.09+fabric*(g.b-.5)*.6;
     float wear=max(0.,g.g-.2)*metal+max(0.,d.g-.25)*metal*.22;
@@ -237,7 +239,17 @@ function surface() {
     float band=smoothstep(.78,.99,dot(r,normalize(vec3(.78,.34,.2))));
     float sky=smoothstep(.03,.45,r.y);
     vec3 base=albedo;
-    if(gloss<-.2){float pattern=sin(uv0.x*42.+sin(uv0.y*17.)*2.+d.r*1.7)+cos(uv0.y*24.-g.g*.7+sin(uv0.x*29.));base*=mix(.52,1.32,smoothstep(-.1,.18,pattern));}
+    if(gloss< -3.5){
+      vec2 weave=floor(uv0*260.);
+      float twill=step(1.5,mod(weave.x+weave.y,4.));
+      base*=mix(.55,1.55,twill)*(.88+g.b*.35);
+    } else if(gloss< -1.5){
+      vec2 uv=uv0*14.;
+      if(gloss< -2.5)uv=floor(uv*3.)/3.;
+      float field=sin(uv.x+1.7*cos(uv.y*1.3+d.r))+cos(uv.y*2.+uv.x*.74)+.5*sin(uv.x*4.1-uv.y*.91);
+      base*=mix(.26,1.08,smoothstep(-.08,.09,field));
+      base*=mix(1.,.64,smoothstep(.93,1.,field));
+    } else if(gloss<-.2){float pattern=sin(uv0.x*42.+sin(uv0.y*17.)*2.+d.r*1.7)+cos(uv0.y*24.-g.g*.7+sin(uv0.x*29.));base*=mix(.52,1.32,smoothstep(-.1,.18,pattern));}
     vec3 result=base*(diffuse+grain)*vec3(.98,1.,1.02);
     result+=vec3(.75,.875,1.)*((.009+.045*metal)*sky+rim*(.04+metal*.15)+(.012+metal*.17)*band);
     result+=vec3(1.,.86,.63)*((.02+metal*.31)*streak+wear*.28);
@@ -392,14 +404,25 @@ function optical(g, b, id) {
   mark.renderOrder = 2;
   return { mark, glass, y };
 }
-function receiver(parent, id) {
+const coatings = [
+  null,
+  [0xb2986c, 0x68553c, 0.42],
+  [0x738353, 0x41483b, -2],
+  [0xc8d6d8, 0x66737f, -3],
+  [0xa65c35, 0x59382a, 0.73],
+  [0x393e44, 0x20262a, -4],
+];
+function receiver(parent, id, build) {
+  const [butt, barrel, mag, tip, scope, grip, paint] = Array.from(build, Number),
+    coating = coatings[paint];
   const long = id === 'TERN',
     compact = id === 'ARK',
-    end = compact ? -0.54 : long ? -0.79 : -0.68,
-    muzzle = end - (long ? 0.24 : compact ? 0.105 : 0.145);
+    end = (compact ? -0.54 : long ? -0.79 : -0.68) + [0, 0.054, -0.09][barrel],
+    muzzle = end - (long ? 0.24 : compact ? 0.105 : 0.145) - [0, 0.019, 0.107][tip];
   const b = new Batch(),
-    alloy = long ? 0x807355 : compact ? 0x32393b : 0x535750,
-    stock = long ? 0x5b513f : compact ? 0x24292b : 0x3d423a;
+    alloy = coating ? coating[0] : long ? 0x807355 : compact ? 0x32393b : 0x535750,
+    stock = coating ? coating[1] : long ? 0x5b513f : compact ? 0x24292b : 0x3d423a;
+  b.coating = coating;
   b.box(charcoal, 0, -0.018, -0.151, 0.068, 0.081, 0.325, 0.011);
   b.box(alloy, 0, 0.015, -0.163, 0.073, 0.063, 0.339, 0.009);
   b.box(black, 0, -0.042, -0.209, 0.068, 0.053, 0.119, 0.009);
@@ -434,9 +457,28 @@ function receiver(parent, id) {
   // Shoulder stock, grip and trigger guard.
   b.axis(black, 0, -0.004, 0.092, 0.029, 0.194);
   for (let i = 0; i < 5; i++) b.axis(iron, 0, -0.004, 0.029 + i * 0.006, 0.03, 0.003);
-  b.box(stock, 0, -0.015, 0.159, 0.073, 0.091, 0.186, 0.018);
-  b.box(rubber, 0, 0.021, 0.171, 0.079, 0.023, 0.161, 0.011);
-  b.box(black, 0, -0.042, 0.247, 0.077, 0.155, 0.026, 0.009, [-0.12, 0, 0]);
+  if (butt === 1) {
+    for (const x of [-0.024, 0.024]) {
+      b.tube(stock, [x, 0, 0.093], [x, -0.071, 0.196], 0.012, 0.011, 12);
+      b.tube(alloy, [x, 0.008, 0.075], [x, 0.01, 0.199], 0.011, 0.012, 12);
+    }
+    b.box(rubber, 0, -0.033, 0.198, 0.072, 0.118, 0.021, 0.007, [-0.1, 0, 0]);
+  } else {
+    b.box(stock, 0, -0.015, 0.159, 0.073, 0.091, 0.186, 0.018);
+    b.box(rubber, 0, 0.021, 0.171, 0.079, 0.023, 0.161, 0.011);
+    b.box(black, 0, -0.042, 0.247, 0.077, 0.155, 0.026, 0.009, [-0.12, 0, 0]);
+
+    if (butt === 2) {
+      b.box(alloy, 0, 0.011, 0.155, 0.09, 0.051, 0.149, 0.012);
+      b.box(stock, 0, -0.068, 0.19, 0.064, 0.07, 0.121, 0.009, [-0.25, 0, 0]);
+      b.box(rubber, 0, -0.047, 0.268, 0.077, 0.16, 0.025, 0.009, [-0.12, 0, 0]);
+      for (let i = 0; i < 7; i++)
+        b.box(iron, 0, -0.107 + 0.019 * i, 0.283 - 0.002 * i, 0.074, 0.006, 0.006, 0.002);
+    }
+  }
+  // Seams along the pistol grip and preserved clearance under the trigger.
+  for (let i = 0; i < 7; i++)
+    b.box(charcoal, 0, -0.083 - 0.012 * i, -0.071 + i * 0.003, 0.05, 0.004, 0.064, 0.001, [-0.25, 0, 0]);
   b.box(rubber, 0, -0.1, -0.068, 0.047, 0.134, 0.07, 0.011, [-0.25, 0, 0]);
   b.box(iron, 0, -0.084, -0.127, 0.02, 0.009, 0.088, 0.003);
   b.tube(charcoal, [0, -0.043, -0.117], [0, -0.071, -0.112], 0.005);
@@ -461,14 +503,44 @@ function receiver(parent, id) {
   }
   b.axis(black, 0, 0, end, 0.03, 0.03);
   b.axis(iron, 0, 0, (muzzle + end) / 2, 0.016, end - muzzle);
-  b.axis(charcoal, 0, 0, muzzle + 0.037, 0.026, 0.085);
-  for (let i = 0; i < 5; i++) b.axis(iron, 0, 0, muzzle + 0.01 + i * 0.012, 0.027, 0.003);
+  if (tip === 2) {
+    b.axis(stock, 0, 0, muzzle + 0.086, 0.036, 0.172, 24);
+    for (let j = 0; j < 13; j++)
+      b.axis(j % 4 ? charcoal : alloy, 0, 0, muzzle + 0.008 + j * 0.012, 0.038, 0.004, 24);
+    b.ring(iron, 0, 0, muzzle, 0.011, 0.034, 0.018, 22);
+  } else if (tip === 1) {
+    b.axis(iron, 0, 0, muzzle + 0.051, 0.023, 0.097, 12);
+    for (let j = 0; j < 3; j++) b.box(stock, 0, 0, muzzle + 0.017 + j * 0.027, 0.069, 0.064, 0.016, 0.006);
+    b.ring(iron, 0, 0, muzzle, 0.011, 0.026, 0.012, 16);
+  } else {
+    b.axis(charcoal, 0, 0, muzzle + 0.037, 0.026, 0.085);
+    for (let i = 0; i < 5; i++) b.axis(iron, 0, 0, muzzle + 0.01 + i * 0.012, 0.027, 0.003);
+  }
+  b.axis(seam, 0, 0, muzzle - 0.006, 0.011, 0.003);
+  if (grip) {
+    const anchor = (compact ? -0.368 : long ? -0.473 : -0.438) - 0.058;
+    b.box(stock, 0, -0.049, anchor, 0.052, 0.02, 0.079, 0.005);
+    if (grip === 1) {
+      b.box(rubber, 0, -0.082, anchor - 0.007, 0.042, 0.103, 0.039, 0.006, [0.64, 0, 0]);
+      b.tube(iron, [0, -0.059, anchor + 0.027], [0, -0.108, anchor - 0.028], 0.012, 0.01);
+    } else {
+      b.box(rubber, 0, -0.072, anchor - 0.015, 0.047, 0.061, 0.037, 0.007, [0.22, 0, 0]);
+      for (let i = 0; i < 4; i++)
+        b.box(iron, 0, -0.066 - 0.009 * i, anchor - 0.017 - i * 0.002, 0.05, 0.003, 0.027);
+    }
+  }
   if (!compact) {
     b.tube(black, [0, 0.05, end + 0.026], [0, 0.075, end + 0.026], 0.014, 0.008);
     for (let s of [-1, 1])
       b.tube(iron, [0.008 * s, 0.067, end + 0.026], [0.014 * s, 0.082, end + 0.026], 0.004, 0.003);
   }
-  const sight = optical(parent, b, id);
+  const opticId = scope === 1 ? 'ARK' : scope === 2 ? 'TERN' : id;
+  const sight = optical(parent, b, opticId);
+  sight.long = opticId === 'TERN';
+  if (scope === 1) b.box(alloy, 0, 0.154, -0.169, 0.095, 0.008, 0.054, 0.002);
+  if (scope === 2)
+    for (let k = 0; k < 4; k++) b.ring(alloy, 0, 0.118, -0.238 + k * 0.008, 0.051, 0.056, 0.005, 24);
+
   b.mesh(parent);
   decal(parent, 0.095, 0.042, -0.0374, -0.004, -0.203, [0, -half, 0], (ctx) => {
     ctx.fillStyle = '#aaa990';
@@ -489,6 +561,28 @@ function receiver(parent, id) {
       m.box(iron, s * mw * 0.51, -0.077, i * md * 0.236, 0.004, 0.119, 0.007, 0.001, [0.1, 0, 0]);
   m.box(black, 0, -0.152, -0.012, mw + 0.009, 0.018, md + 0.012, 0.005, [0.17, 0, 0]);
   m.box(long ? olive : 0x907852, 0, -0.104, -0.006, mw + 0.005, 0.02, md + 0.005, 0.002, [0.14, 0, 0]);
+  if (mag === 2) {
+    m.box(stock, 0, -0.186, -0.016, mw + 0.008, 0.061, md + 0.01, 0.006, [0.18, 0, 0]);
+    m.box(alloy, 0, -0.218, -0.022, mw + 0.012, 0.012, md + 0.018, 0.004, [0.18, 0, 0]);
+    for (let i = 0; i < 3; i++)
+      m.box(
+        black,
+        0,
+        -0.168 - 0.014 * i,
+        -0.014 - i * 0.002,
+        mw + 0.01,
+        0.005,
+        md + 0.01,
+        0.001,
+        [0.18, 0, 0],
+      );
+  }
+  if (mag === 1) {
+    magazine.scale.y = 0.79;
+    for (const s of [-1, 1])
+      m.tube(stock, [0, -0.151, s * 0.035 - 0.01], [0, -0.194, s * 0.026 - 0.01], 0.009);
+    m.axis(stock, 0, -0.194, -0.01, 0.01, 0.055);
+  }
   m.mesh(magazine);
   return { sight, muzzle, magazine };
 }
@@ -611,9 +705,9 @@ function hands(parent, id) {
   right.mesh(parent);
   return g;
 }
-function createRig(id) {
+function createRig(id, build) {
   const root = new T.Group(),
-    { sight, muzzle, magazine } = receiver(root, id),
+    { sight, muzzle, magazine } = receiver(root, id, build),
     hand = hands(root, id),
     bolt = new Batch();
   bolt.box(black, -0.047, 0.006, -0.168, 0.025, 0.017, 0.018, 0.004);
@@ -653,7 +747,19 @@ function createRig(id) {
     root.add(shell);
   }
   for (const shell of shells) shell.visible = false;
-  return { id, root, sight, magazine, hand, handle, flash, shells, rest: hand.position.z };
+  return {
+    id,
+    build,
+    gun: stats(WEAPONS[id], build),
+    root,
+    sight,
+    magazine,
+    hand,
+    handle,
+    flash,
+    shells,
+    rest: hand.position.z,
+  };
 }
 // Reticle material is local to the active optic. Repaint only when the preset changes.
 function setReticle(shape = 'ring', color = '#ff4936') {
@@ -670,7 +776,7 @@ function setReticle(shape = 'ring', color = '#ff4936') {
   ctx.lineCap = 'round';
   ctx.lineWidth = 8;
   ctx.fillStyle = color;
-  if (this.gear.id === 'TERN') {
+  if (this.gear.sight.long) {
     ctx.save();
     ctx.shadowBlur = 0;
     ctx.fillStyle = '#161616';
@@ -701,11 +807,28 @@ function setReticle(shape = 'ring', color = '#ff4936') {
   }
   map.needsUpdate = true;
 }
-function buildWeapon(id) {
+function discard(root) {
+  root.traverse((o) => {
+    o.geometry?.dispose();
+    if (o.material && o.material !== gunMaterial) {
+      o.material.map?.dispose();
+      o.material.dispose();
+    }
+  });
+}
+function buildWeapon(id, code) {
   if (this.weaponRig) this.weaponScene.remove(this.weaponRig);
-  this.gearCache ??= new Map();
-  if (!this.gearCache.has(id)) this.gearCache.set(id, createRig(id));
-  const rig = this.gearCache.get(id);
+  const build = cleanBuild(code),
+    key = id + build;
+  const cache = (this.gearCache ??= new Map());
+  const rig = cache.get(key) || createRig(id, build);
+  cache.delete(key);
+  cache.set(key, rig);
+  if (cache.size > 4) {
+    const oldest = cache.keys().next().value;
+    discard(cache.get(oldest).root);
+    cache.delete(oldest);
+  }
   this.gear = rig;
   this.weaponRig = rig.root;
   this.weaponScene.add(rig.root);
@@ -734,11 +857,11 @@ function buildWeapon(id) {
   };
 }
 function updateWeapon(dt, me, i, reduced, t, movement) {
-  if (this.gear.id !== me.weapon && WEAPONS[me.weapon]) this.buildWeapon(me.weapon);
-  const { root, id, sight, hand, magazine, handle, rest, flash } = this.gear,
+  if (this.gear.id !== me.weapon && WEAPONS[me.weapon]) this.buildWeapon(me.weapon, me.build);
+  const { root, id, sight, hand, magazine, handle, rest, flash, gun, build } = this.gear,
     m = this.motion;
-  const reload = me.reloading > 0 ? 1 - me.reloading / WEAPONS[id].reload : 0;
-  m.loaded = reload ? max(reload, min(reload + 0.032, m.loaded + dt / WEAPONS[id].reload)) : 0;
+  const reload = me.reloading > 0 ? 1 - me.reloading / gun.reload : 0;
+  m.loaded = reload ? max(reload, min(reload + 0.032, m.loaded + dt / gun.reload)) : 0;
   const r = m.loaded,
     swap = soft(0.025, 0.255, r) * (1 - soft(0.724, 0.947, r)),
     draw = soft(0.23, 0.409, r) * (1 - soft(0.51, 0.672, r)),
@@ -769,7 +892,7 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
     -0.58 * sin(i.yaw) - 0.42 * cos(i.yaw),
   );
   uniforms.dusk.value = this.mapName === 'crossing' ? 1 : 0;
-  uniforms.glow.value = spark ? clamp(this.flash * 15, 0, 0.59) : 0;
+  uniforms.glow.value = spark ? clamp(this.flash * 15, 0, build[3] === '2' ? 0.12 : 0.59) : 0;
   for (const shell of this.gear.shells) {
     if (!shell.visible) continue;
     const age = shell.userData.age;
@@ -789,9 +912,10 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
   m.pitch = i.pitch;
   m.turn = damper(m.turn, clamp(turn, -3, 3), 10, dt);
   m.nod = damper(m.nod, clamp(nod, -2, 2), 12, dt);
-  m.draw = max(0, m.draw - dt * 2.4);
+  m.draw = max(0, m.draw - dt * 2.75 * gun.ads);
   const airborne = me.grounded === undefined ? me.y > 0.01 : !me.grounded;
-  if (m.air && !airborne) m.drop = 0.035;
+  if (m.air && !airborne) m.drop = clamp(0.012 + (m.fallRate || 0) * 0.0038, 0.012, 0.065);
+  m.fallRate = max(0, -(me.vy || 0));
   m.air = airborne;
   m.drop *= Math.exp(-dt * 13);
   if (me.hp < m.lastHP) m.flinch = 0.064;
@@ -803,7 +927,8 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
     cycle = m.cycle,
     dy = sway * m.move * sin(cycle * 2) * 0.008,
     dx = sway * m.move * sin(cycle) * 0.015;
-  const recoil = this.kick * (id === 'TERN' ? 1.22 : id === 'ARK' ? 0.66 : 1) * (reduced ? 0.36 : 1),
+  const recoil =
+      this.kick * gun.recoil * (id === 'TERN' ? 1.22 : id === 'ARK' ? 0.66 : 1) * (reduced ? 0.36 : 1),
     sliding = m.slide * response;
   const lift = soft(0, 1, m.draw) * response,
     offset = clamp(this.weaponCamera.aspect / 1.5, 0.49, 1);
@@ -864,7 +989,7 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
   flash.visible = this.flash > 0 && !reduced;
   if (flash.visible) {
     flash.rotation.z = t * 127;
-    flash.scale.setScalar(0.69 + 0.31 * abs(sin(t * 96)));
+    flash.scale.setScalar((build[3] === '2' ? 0.23 : 1) * (0.69 + 0.31 * abs(sin(t * 96))));
   }
 }
 
@@ -1216,7 +1341,8 @@ function updateActor(dt, a, p, t) {
   u.z = a.position.z;
   u.motion = damper(u.motion, alive ? min(1, speed / 2.9) : 0, 16, dt);
   u.walk += dt * PI * clamp(speed / 1.46, 1.4, 3.52) * min(1, speed * 3);
-  u.sight = damper(u.sight, p.aim && alive && !p.reloading ? 1 : 0, 14, dt);
+  const gun = stats(WEAPONS[p.weapon], p.build);
+  u.sight = damper(u.sight, p.aim && alive && !p.reloading ? 1 : 0, 14 * gun.ads, dt);
   u.tilt = damper(u.tilt, clamp(p.pitch || 0, -0.7, 0.7), 17, dt);
   u.duck = damper(u.duck, alive && p.crouch ? 1 : 0, 15, dt);
   u.slide = damper(u.slide, alive && p.slide > 0 ? 1 : 0, 15, dt);
@@ -1232,9 +1358,16 @@ function updateActor(dt, a, p, t) {
     stride = u.motion * (1 - fall) * (1 - slider);
   const air = p.grounded === undefined ? clamp((p.y || 0) * 3, 0, 1) : Number(!p.grounded),
     run = !!(p.sprint && !p.aim) ? stride : 0;
-  const hip = 0.911 - 0.344 * duck - 0.031 * stride + 0.011 * cos(u.walk * 2) * stride - 0.066 * slider;
-  const progress = p.reloading > 0 ? 1 - p.reloading / WEAPONS[p.weapon].reload : 0;
-  u.exchange = progress ? max(progress, min(progress + 0.03, u.exchange + dt / WEAPONS[p.weapon].reload)) : 0;
+  // Knees compress with landing velocity, then the pelvis and shoulders recover
+  // on different time constants so that jumping between floors has weight.
+  if (u.inFlight && !air) u.impact = clamp((u.descent || 0) * 0.012, 0, 0.108);
+  u.inFlight = air > 0.3;
+  u.descent = max(0, -(p.vy || 0));
+  u.impact = (u.impact || 0) * Math.exp(-dt * 9);
+  const hip =
+    0.911 - u.impact - 0.344 * duck - 0.031 * stride + 0.011 * cos(u.walk * 2) * stride - 0.066 * slider;
+  const progress = p.reloading > 0 ? 1 - p.reloading / gun.reload : 0;
+  u.exchange = progress ? max(progress, min(progress + 0.03, u.exchange + dt / gun.reload)) : 0;
   const r = u.exchange,
     reload = sin(PI * r),
     breathing = sin(t * 2.53 + u.breath) * (1 - fall) * (1 - stride);
@@ -1250,9 +1383,9 @@ function updateActor(dt, a, p, t) {
   u.shade.scale.set(1.18 - 0.33 * air, 1.02 + 2.02 * fall - 0.38 * air, 1);
   b[0].position.set(0.023 * stride * sin(u.walk), hip + (0.189 - hip) * fall, duck * 0.088 * (1 - fall));
   b[1].rotation.set(
-    -0.115 - 0.17 * duck - 0.104 * run + 0.14 * slider + 0.12 * u.hit + 1.6 * fall,
+    -0.115 - u.impact * 0.59 - 0.17 * duck - 0.104 * run + 0.14 * slider + 0.12 * u.hit + 1.6 * fall,
     0.061 * sin(u.walk) * stride - 0.037 * u.sight + 0.008 * breathing,
-    0.042 * side * stride + 0.1 * fall,
+    0.068 * side * stride + 0.1 * fall,
   );
   b[2].rotation.set(
     0.119 + 0.14 * duck + u.tilt * 0.76 + 0.29 * fall - 0.16 * reload - 0.046 * u.sight,
@@ -1271,12 +1404,13 @@ function updateActor(dt, a, p, t) {
     0.22 * reload + 0.18 * run + 0.043 * run * sin(u.walk),
     -0.52 * reload - 0.24 * fall,
   );
-  b[3].position.z = 0.013 + 0.036 * u.fire;
+  b[3].position.z = 0.013 + 0.036 * u.fire * gun.recoil;
   b[3].position.x = 0.016 * fall - 0.062 * u.sight;
   b[3].position.y =
     0.438 - 0.037 * fall + 0.082 * u.sight + 0.004 * breathing + 0.023 * run * cos(u.walk * 2);
   b[16].position.set(0.106, -0.043 - 0.199 * pull, -0.393 + 0.06 * pull);
   b[16].rotation.z = 0.18 * pull;
+  b[16].scale.y = p.build?.[2] === '2' ? 1.29 : p.build?.[2] === '1' ? 0.82 : 1;
   placeArm(b, true, reach, pull, run, fall);
   placeArm(b, false, reach, pull, run, fall);
   for (let i = 0; i < 2; i++) {
@@ -1300,4 +1434,164 @@ function updateActor(dt, a, p, t) {
 }
 export function installEquipment(World) {
   Object.assign(World.prototype, { setReticle, buildWeapon, updateWeapon, makeActor, updateActor });
+}
+
+// The inspection scene uses the same receiver builder, material and decals as the
+// view model. It has no game dependency and keeps a single small drawing buffer.
+export function createInspection(canvas) {
+  const renderer = new T.WebGLRenderer({
+    canvas,
+    alpha: true,
+    antialias: true,
+    powerPreference: 'low-power',
+  });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  const scene = new T.Scene(),
+    camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.04, 8);
+  const orbit = group(scene);
+  camera.position.set(0, 0, 3);
+  let prop,
+    mag,
+    span,
+    frame = 0,
+    active = false,
+    last = 0,
+    withMotion = true,
+    pointer = null,
+    yaw = 1.34,
+    pitch = 0.14,
+    dyaw = 0,
+    dy = 0,
+    turned = false,
+    zoom = 1,
+    targetZoom = 1,
+    entrance = 0,
+    swap = 0;
+  function resize() {
+    if (!active) return;
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false);
+    const aspect = w / h;
+    const size = Math.max(0.54, span / aspect);
+    camera.left = -aspect * size * 0.5;
+    camera.right = -camera.left;
+    camera.top = size * 0.5;
+    camera.bottom = -camera.top;
+    camera.updateProjectionMatrix();
+  }
+  const observer = new ResizeObserver(resize);
+  observer.observe(canvas);
+  function animate(now) {
+    if (!active) return;
+    frame = requestAnimationFrame(animate);
+    if (now - last < 30 || document.hidden) return;
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (!pointer) {
+      yaw += dyaw * dt;
+      dyaw *= Math.exp(-dt * 5.2);
+      pitch = clamp(pitch + dy * dt, -1.35, 1.35);
+      dy *= Math.exp(-dt * 6);
+    }
+    zoom = damper(zoom, targetZoom, 13, dt);
+    entrance = Math.max(0, entrance - dt * 1.8);
+    if (swap > 0) swap = Math.max(0, swap - dt * 1.8);
+    const breathe = withMotion && !turned ? 0.105 * sin(now * 0.00083) : 0;
+    orbit.rotation.set(
+      pitch + breathe * 0.42,
+      yaw + breathe + entrance * entrance * 0.91,
+      -0.041 + 0.025 * entrance,
+      'XYZ',
+    );
+    orbit.scale.setScalar(zoom * (1 - entrance * 0.18));
+    mag.position.y = -0.048 - 0.031 * sin(swap * PI);
+    mag.rotation.z = 0.11 * sin(swap * PI);
+    renderer.render(scene, camera);
+  }
+  canvas.onpointerdown = (e) => {
+    if (pointer) return;
+    e.preventDefault();
+    canvas.setPointerCapture(e.pointerId);
+    pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp };
+    turned = true;
+    dyaw = dy = 0;
+  };
+  canvas.onpointermove = (e) => {
+    if (!pointer || e.pointerId !== pointer.id) return;
+    const dx = (e.clientX - pointer.x) * 0.013,
+      dp = (e.clientY - pointer.y) * 0.012;
+    const rate = 1000 / max(9, e.timeStamp - pointer.t);
+    yaw += dx;
+    pitch = clamp(pitch + dp, -1.35, 1.35);
+    dyaw = withMotion ? clamp(dx * rate, -4, 4) : 0;
+    dy = withMotion ? clamp(dp * rate, -2, 2) : 0;
+    pointer.x = e.clientX;
+    pointer.y = e.clientY;
+    pointer.t = e.timeStamp;
+  };
+  canvas.onpointerup =
+    canvas.onlostpointercapture =
+    canvas.onpointercancel =
+      (e) => {
+        if (e.pointerId === pointer?.id) pointer = null;
+      };
+  function clear() {
+    if (!prop) return;
+    orbit.remove(prop);
+    discard(prop);
+    prop = null;
+    renderer.renderLists.dispose();
+  }
+  return {
+    model(id, code, shape, tint, reduced) {
+      const key = id + code;
+      withMotion = !reduced;
+      if (prop?.name !== key) {
+        clear();
+        prop = group(orbit);
+        prop.name = key;
+        const rig = receiver(prop, id, code);
+        mag = rig.magazine;
+        prop.position.set(0, 0.023, -(0.27 + rig.muzzle) * 0.5);
+        span = (0.27 - rig.muzzle) * 1.09;
+        prop.userData.sight = rig.sight;
+        rig.sight.glass.material.side = T.DoubleSide;
+        rig.sight.glass.material.opacity = 0.4;
+        rig.sight.mark.material.side = T.DoubleSide;
+        const u = surface().uniforms;
+        u.heading.value.set(-0.4, 0.84, 0.48);
+        u.dusk.value = 0;
+        u.glow.value = 0;
+        entrance = withMotion ? (active ? 0.25 : 1) : 0;
+        swap = withMotion && active ? 1 : 0;
+        active = true;
+        resize();
+        if (!frame) frame = requestAnimationFrame(animate);
+      }
+      setReticle.call({ gear: { id, sight: prop.userData.sight } }, shape, tint);
+    },
+    zoom() {
+      targetZoom = targetZoom > 1 ? 1 : 1.75;
+      return targetZoom > 1;
+    },
+    reset() {
+      pitch = 0.14;
+      yaw = 1.34;
+      dyaw = dy = 0;
+      turned = false;
+      targetZoom = 1;
+    },
+    close() {
+      active = false;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      pointer = null;
+      clear();
+      renderer.setSize(1, 1, false);
+      this.reset();
+      zoom = 1;
+    },
+  };
 }

@@ -17,6 +17,8 @@
     <link rel="preload" href="/front.webp" as="image" />
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/chat.css" />
+    <link rel="stylesheet" href="/armory.css" />
+    <link rel="stylesheet" href="/rankings.css" />
   </head>
   <body>
     <canvas id="world" aria-label="COW Mobile game world"></canvas>
@@ -48,6 +50,7 @@
             spellcheck="false"
             placeholder="Operator"
           /><button id="career" aria-label="View local career">Lv 1</button
+          ><button id="rankingsButton">Standings</button
           ><button id="settings" aria-label="Settings and controls">Settings</button>
         </div>
       </header>
@@ -68,6 +71,7 @@
           <div class="row">
             <label for="rules">Mode</label
             ><select id="rules">
+              <option value="district">District · 12v12</option>
               <option value="crossing">Moving front</option>
               <option value="engagement">Team engagement</option>
               <option value="control">Sector control</option>
@@ -83,7 +87,7 @@
               <option value="VELA">Vela R4 · Rifle</option>
               <option value="ARK">Ark C9 · Compact</option>
               <option value="TERN">Tern M7 · Marksman</option></select
-            ><button id="tune" aria-label="Customize weapon sights">Sights</button>
+            ><button id="tune" aria-label="Customize weapon">Build</button>
           </div>
           <div id="practiceFields" class="row hidden">
             <label for="difficulty">Bot skill</label
@@ -113,7 +117,7 @@
         <button id="play" class="primary">Deploy <b>››</b></button>
         <div id="squad"></div>
       </div>
-      <div class="tiny" id="build">0.4.0</div>
+      <div class="tiny" id="build">0.5.0</div>
     </section>
     <div id="deployScreen" class="hidden">
       <div>

@@ -1984,3 +1984,39 @@ p {
     font-size: 11px;
   }
 }
+/* Keep the last action inside the safe area on compact phones. */
+@media (orientation: portrait) {
+  #menu header {
+    gap: 9px;
+    align-items: center;
+  }
+  #menu .profile {
+    min-width: 0;
+    flex: 1;
+    gap: 0;
+    justify-content: end;
+    padding-left: 6px;
+  }
+  #menu .profile #name {
+    min-width: 0;
+    flex: 1;
+    font-size: 16px;
+  }
+  #menu .profile button {
+    flex-shrink: 0;
+    padding: 0 6px;
+    white-space: nowrap;
+  }
+}
+@media (orientation: portrait) and (max-width: 365px) {
+  #menu .brand {
+    font-size: 28px;
+  }
+  #menu .profile button {
+    padding: 0 4px;
+    font-size: 12px;
+  }
+  #menu header {
+    gap: 6px;
+  }
+}

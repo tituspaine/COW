@@ -1,5 +1,35 @@
 import { createRadio } from './radio.mjs';
 
+// A separate, anonymous ranking credential. Never put it in share links,
+// public player snapshots, WebRTC messages or chat.
+export function rankToken() {
+  try {
+    const key = 'cow:standings-device';
+    let device = localStorage.getItem(key);
+    if (!device) {
+      device = crypto.randomUUID();
+      localStorage.setItem(key, device);
+    }
+    return device;
+  } catch {
+    return '';
+  }
+}
+
+export function unpackPlayers(packet, previous) {
+  if (packet.type === 'state') return { tick: packet.tick, columns: packet.columns, players: packet.players };
+  if (packet.base !== previous?.tick || !previous?.columns) return null;
+  const players = previous.players.slice();
+  const columns = previous.columns;
+  for (const row of packet.rows) {
+    const p = (players[row[0]] = { ...players[row[0]] });
+    let i = 3;
+    for (let j = 0; j < columns.length; j++)
+      if (row[j < 32 ? 1 : 2] & (1 << j % 32)) p[columns[j]] = row[i++];
+  }
+  return { tick: packet.tick, columns, players };
+}
+
 // One transport per mounted game. Tokens never leave this closure except to
 // rejoin the same room. Explicit leave always discards them.
 export function createTransport({
@@ -88,7 +118,7 @@ export function createTransport({
   function connect() {
     if (!options || ws) return;
     clearTimeout(retry);
-    const { map, rule, name, weapon, room } = options;
+    const { map, rule, name, weapon, room, builds } = options;
     const url = new URL('/api/match', location.href);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     url.search = new URLSearchParams({ map, rule, room });
@@ -98,7 +128,7 @@ export function createTransport({
       return fail('Cannot open a match in this browser.');
     }
     const socket = ws;
-    let voiceScope;
+    let voiceScope, previous;
     lastPacket = performance.now();
     lastPing = 0;
     socket.onmessage = (ev) => {
@@ -116,6 +146,9 @@ export function createTransport({
             type: 'join',
             name,
             weapon,
+            builds,
+            codec: 'patch1',
+            device: room === 'PUBLIC' && !pairTest ? rankToken() : undefined,
             resume: token,
             pairCheck: onPairNetwork ? true : undefined,
           }),
@@ -128,12 +161,22 @@ export function createTransport({
         token = m.resume;
         chatId = m.id;
         chat?.reset(chatId);
-        voice.reset(m.id, m.voiceScope || voiceScope);
+        voice.reset(m.id, m.voiceScope || voiceScope, m.squad, m.mixedSquad);
         onWelcome(m);
         return;
       }
       if (!ready) return;
-      if (m.type === 'state') {
+      if (m.type === 'state' || m.type === 'patch') {
+        previous = unpackPlayers(m, previous);
+        if (!previous) {
+          send({ type: 'sync' });
+          return;
+        }
+        m.type = 'state';
+        m.players = previous.players;
+        delete m.rows;
+        delete m.columns;
+        delete m.base;
         failures = 0;
         lastPacket = performance.now();
         voice.update(m.players);
@@ -188,6 +231,8 @@ export function createTransport({
 function createVoice(button, status, send, relayOnly, pairTest) {
   let id,
     scope,
+    squad,
+    mixedSquad,
     roster = [],
     stream = null,
     radio = null,
@@ -221,7 +266,7 @@ function createVoice(button, status, send, relayOnly, pairTest) {
   }
   function text() {
     if (!stream) return;
-    const scopeName = scope === 'room' ? 'ROOM' : 'TEAM';
+    const scopeName = scope === 'squad' ? 'SQUAD ' + squad : scope === 'room' ? 'ROOM' : 'TEAM';
     const now = performance.now();
     if (stream.getAudioTracks()[0]?.muted) return message('MIC INTERRUPTED · TAP TO STOP');
     let connected = 0,
@@ -410,7 +455,9 @@ function createVoice(button, status, send, relayOnly, pairTest) {
       other.voice &&
       !other.bot &&
       !other.disconnected &&
-      (scope === 'room' || self.team === other.team)
+      (scope === 'squad'
+        ? squad && squad === other.squad && (mixedSquad || self.team === other.team)
+        : scope === 'room' || self.team === other.team)
     );
   }
   function post(p, payload) {
@@ -692,13 +739,20 @@ function createVoice(button, status, send, relayOnly, pairTest) {
     setMuted,
     isMuted: (pid) => muted.has(pid),
     clearMutes: () => muted.clear(),
-    reset(newId, newScope) {
+    reset(newId, newScope, group, mixed) {
       stop();
       id = newId;
       scope = newScope || 'team';
+      squad = group;
+      mixedSquad = mixed;
       roster = [];
       button.disabled = false;
-      button.title = scope === 'room' ? 'Room voice chat' : 'Team voice chat';
+      button.title =
+        scope === 'squad'
+          ? 'Squad ' + squad + ' voice chat'
+          : scope === 'room'
+            ? 'Room voice chat'
+            : 'Team voice chat';
     },
     stop,
     active: () => !!stream || requesting,

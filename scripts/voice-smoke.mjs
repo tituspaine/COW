@@ -14,7 +14,11 @@ const relayOnly = localRelay || process.argv.includes('--relay');
 const nodeWs = process.argv.includes('--node-ws');
 // --radio blocks all ICE candidates to exercise the match WebSocket fallback.
 const radio = process.argv.includes('--radio');
-const crossing = process.argv.includes('--crossing');
+const crossing = process.argv.includes('--district')
+  ? 'district'
+  : process.argv.includes('--crossing')
+    ? 'crossing'
+    : null;
 assert.ok(!radio || !relayOnly, 'Use --radio separately from --relay or --local-relay');
 let relay, key;
 if (localRelay) {
@@ -34,7 +38,9 @@ const code = await readFile(new URL('../src/voice.mjs', import.meta.url), 'utf8'
 // Node WebSocket mode tests local client code against a remote match endpoint.
 // Chromium may load worklets outside Playwright's page route interception.
 const fixture =
-  nodeWs && !relayOnly ? await readFile(new URL('../public/radio-capture.js', import.meta.url), 'utf8') : null;
+  nodeWs && !relayOnly
+    ? await readFile(new URL('../public/radio-capture.js', import.meta.url), 'utf8')
+    : null;
 const browsers = [];
 async function createClient(name) {
   const browser = await chromium.launch({
@@ -87,17 +93,17 @@ async function createClient(name) {
       window.rounds = [];
       window.sockets = [];
       if (fixture) {
-          const add = Worklet.prototype.addModule;
-          Worklet.prototype.addModule = async function (url, options) {
-            if (url !== '/radio-capture.js') return add.call(this, url, options);
-            const local = URL.createObjectURL(new Blob([fixture], { type: 'application/javascript' }));
-            try {
-              return await add.call(this, local, options);
-            } finally {
-              URL.revokeObjectURL(local);
-            }
-          };
-        }
+        const add = Worklet.prototype.addModule;
+        Worklet.prototype.addModule = async function (url, options) {
+          if (url !== '/radio-capture.js') return add.call(this, url, options);
+          const local = URL.createObjectURL(new Blob([fixture], { type: 'application/javascript' }));
+          try {
+            return await add.call(this, local, options);
+          } finally {
+            URL.revokeObjectURL(local);
+          }
+        };
+      }
       if (radio) {
         const start = AudioBufferSourceNode.prototype.start;
         // Count only fresh, non-silent 60 ms decoded voice buffers in a running
@@ -139,8 +145,10 @@ async function createClient(name) {
                   }
                 : options,
           );
-          this.addEventListener('icecandidateerror',event=>window.iceCodes.push(event.errorCode));
-          this.addEventListener('icecandidate',event=>{if(event.candidate)window.candidateTypes.push(event.candidate.type);});
+          this.addEventListener('icecandidateerror', (event) => window.iceCodes.push(event.errorCode));
+          this.addEventListener('icecandidate', (event) => {
+            if (event.candidate) window.candidateTypes.push(event.candidate.type);
+          });
           window.media.push(this);
         }
         setConfiguration(options) {
@@ -168,7 +176,7 @@ async function createClient(name) {
       window.testClient.start({
         room,
         map: crossing ? 'crossing' : 'harbor',
-        rule: crossing ? 'crossing' : 'engagement',
+        rule: crossing || 'engagement',
         name,
         weapon: 'VELA',
       });
@@ -290,7 +298,9 @@ try {
           network: window.net,
           radio: window.radioStats,
           error: window.error,
-          iceCodes:window.iceCodes,candidateTypes:window.candidateTypes,connections: window.media.map((p) => [p.connectionState, p.iceConnectionState, p.signalingState]),
+          iceCodes: window.iceCodes,
+          candidateTypes: window.candidateTypes,
+          connections: window.media.map((p) => [p.connectionState, p.iceConnectionState, p.signalingState]),
         }))
         .catch(() => null),
     );
