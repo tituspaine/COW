@@ -1,6 +1,6 @@
 # COW Mobile
 
-[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.2.0
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.2.1
 
 An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The service worker downloads both maps and the game shell for offline practice. Allow the first installation to finish before going offline.
 
@@ -12,6 +12,7 @@ An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, se
 - **Touch** moves on the left and aims on the right. Push forward to sprint, then tap Low to slide. Low toggles crouching. Tap ADS to use the sights. Hold and drag Fire to track targets while firing. The circular arrow reloads.
 - **Desktop** uses click-to-capture, WASD, Shift, C, Space, R, left and right mouse buttons, Tab and Esc.
 - **Voice** starts off. Tap Mic in a live match to request microphone access. Public voice is for teammates. Code rooms use open room voice. Both parties must opt in. Tap again to disconnect. Backgrounding or losing the connection releases microphone capture. Tap to rejoin voice when back. Direct peer connections may disclose IP addresses. Voice is unmoderated and the app does not record calls.
+- **Relay check** in lobby settings opens [a private network test](https://cow-mobile.tituspainework.workers.dev/voice-check). It transmits synthetic audio over two relay-only peer connections for up to 25 seconds without touching the microphone. This validates the relay on that network, independent of speaker output and cross-device tests.
 - **Settings** includes adaptive rendering, performance and fidelity profiles, touch aim slowdown, vertical inversion, sound, reduced effects and frame rate. Pause displays the measured average frame rate, 95th-percentile frame duration, drawing-buffer resolution and online latency when available. Measurements use the most recent 600 foreground frames and stay on-device.
 
 ## Architecture

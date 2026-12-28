@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Voice check · COW Mobile</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div id="shade"></div>
+    <main class="screen" id="warning">
+      <div class="warning-card">
+        <div class="brand">COW<span>Mobile</span></div>
+        <h2>Voice relay check</h2>
+        <p>
+          Send a short synthetic audio signal both ways through Cloudflare. This checks your current network
+          without opening the microphone or playing sound.
+        </p>
+        <button class="primary" id="run">Run check <b>››</b></button>
+        <p id="status" role="status">The check takes up to 25 seconds.</p>
+        <a
+          class="ghost"
+          href="/"
+          style="
+            display: grid;
+            place-items: center;
+            text-decoration: none;
+            text-transform: uppercase;
+            font: 800 17px Barlow;
+          "
+          >Return to game</a
+        >
+      </div>
+    </main>
+    <script type="module" src="/relay.js"></script>
+  </body>
+</html>

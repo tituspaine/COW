@@ -196,6 +196,7 @@ if (get('ageConfirmed', false)) {
   menuChange();
 }
 function settings() {
+  show('checkVoice', !running);
   resetInput();
   show('settingsPanel');
   document.exitPointerLock?.();
