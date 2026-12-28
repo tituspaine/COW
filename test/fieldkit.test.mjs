@@ -1,18 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  createMatch,
-  addPlayer,
-  advance,
-  applyInput,
-  snapshot,
-  lineOfSight,
-  matchMap,
-  WEAPONS,
-  TICK,
-  move,
-  sanitizeInput,
-} from '../src/sim.mjs';
+import { advance, TICK, justStarted } from './steps.mjs';
+import { createMatch, addPlayer, applyInput, snapshot, lineOfSight, matchMap, WEAPONS, move, sanitizeInput } from '../src/sim.mjs';
 import { BUILDINGS } from '../src/interiors.mjs';
 
 function tick(m, n = 1) {
@@ -65,7 +54,7 @@ test('slide tap survives packet coalescing, jump releases it, and idle players c
   assert.equal(a.slide, 0);
   Object.assign(a, { sprint: true, vz: -6 });
   press(m, a, { slide: true });
-  assert.equal(a.slide, 0.82);
+  justStarted(a.slide, 0.82);
   press(m, a, { jump: true });
   assert.equal(a.slide, 0);
   assert.ok(a.vy > 0);
@@ -76,6 +65,7 @@ test('pistol uses the fixed build, keeps both magazines, blocks shots while draw
     const { m, a, b } = pair('harbor', 'engagement', mode);
     const before = snapshot(m).players[0];
     assert.ok(Object.keys(before).length <= 64);
+    a.pitch = -0.05;
     a.ammo = 11;
     a.reloading = 0.6;
     const draw = press(m, a, { swap: true, fire: true });
@@ -176,7 +166,7 @@ test('smoke has real flight, grows and fades, blocks sight in 3D and never chang
   assert.equal(a.grenades, 0);
   const p = snapshot(m).projectiles[0];
   assert.equal(p.kind, 'smoke');
-  assert.equal(p.ttl, 1.12);
+  justStarted(p.ttl, 1.12);
   tick(m, 5);
   assert.ok(snapshot(m).projectiles[0].z < p.z);
   tick(m, 35);
@@ -256,11 +246,12 @@ test('a low-speed flight cannot tunnel through an intact pane or vanish when the
   // Simulate an earlier rebound that has spent most of the throw's energy.
   m.projectiles[0].vx = -3.5;
   m.players.delete(a.id);
-  for (let i = 0; i < 23; i++) {
+  for (let i = 0; i < 22; i++) {
     const g = m.projectiles[0];
     assert.ok(g.x > f.x);
     advance(m);
   }
+  advance(m);
   assert.equal(m.projectiles.length, 0);
   assert.equal(m.smokes.length, 1);
   assert.ok(m.smokes[0].x > f.x);

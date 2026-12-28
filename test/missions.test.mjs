@@ -1,17 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  createMatch,
-  advance,
-  addPlayer,
-  syncBots,
-  snapshot,
-  TICK,
-  applyInput,
-  matchMap,
-  blocked,
-  routeTo,
-} from '../src/sim.mjs';
+import { advance, TICK, justStarted } from './steps.mjs';
+import { createMatch, addPlayer, syncBots, snapshot, applyInput, matchMap, blocked, routeTo } from '../src/sim.mjs';
 import { AID } from '../src/interiors.mjs';
 function ticks(m, n) {
   while (n-- > 0) advance(m);
@@ -120,7 +110,7 @@ test('Sabotage is single-life, resolves on elimination or timeout, and awards ju
   assert.equal(m.zone.leg, 5);
   assert.equal(m.round, 1);
   assert.deepEqual(m.score, [3, 2]);
-  assert.equal(m.finished, 8);
+  justStarted(m.finished, 8);
   assert.equal(m.events.at(-1).type, 'finish');
   ticks(m, 160);
   assert.equal(m.zone.leg, 1);
@@ -156,12 +146,12 @@ test('Frontline holds team ends across lives, shields expire early on trigger, f
     assert.equal(m.score[0], 1);
     ticks(m, 60);
     assert.equal(b.z, -35);
-    assert.equal(b.protect, 4);
+    justStarted(b.protect, 4);
     Object.assign(b, { x: 0, z: -4, hp: 1, protect: 0 });
     m.score[0] = 39;
     shoot(m, a);
     assert.equal(m.score[0], 40);
-    assert.equal(m.finished, 8);
+    justStarted(m.finished, 8);
   }
 });
 test('rating bands and archetypes vary within a roster and rookie AI gives a new human grace', () => {

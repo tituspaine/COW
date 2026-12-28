@@ -1,4 +1,6 @@
 import { cleanBuilds, stats } from './armory.mjs';
+import { kickRecoil, restRecoil, settleRecoil } from './recoil.mjs';
+import { traceBody } from './hitbox.mjs';
 import {
   AID,
   CITY,
@@ -10,11 +12,17 @@ import {
   moveIndoors,
   interiorRay,
 } from './interiors.mjs';
-export const VERSION = '0.7.0';
-export const TICK = 1 / 20,
+export const VERSION = '0.8.0';
+// The world advances 60 times a second. Inputs and snapshots travel at 30.
+export const RATE = 60,
+  TICK = 1 / RATE,
+  NET = 1 / 30,
   LIMIT = 41,
   RADIUS = 0.39,
   ROUND = 240;
+export const ticks = (seconds) => Math.round(seconds * RATE);
+// Longest view of the past a shot may be judged against.
+export const MAX_REWIND = 0.2;
 export const WEAPONS = {
   VELA: {
     name: 'VELA / R4',
@@ -313,6 +321,7 @@ export function sanitizeInput(v = {}) {
     frag: v.frag === true,
     reload: v.reload === true,
     seq: Math.floor(clamp(finite(v.seq), 0, 1e9)),
+    ...(v.view > 0 ? { view: clamp(finite(v.view), 0, 1e9) } : {}),
   };
 }
 // Immutable 8 m bins include the one metre clearance used by spawn and
@@ -698,7 +707,7 @@ export function addPlayer(m, id, name, weapon = 'VELA', bot = false, preferredTe
     voice: false,
     profile: bot ? botProfile(m) : null,
     joinedAt: m.tick,
-    safeUntil: m.tick + (m.difficulty === 'rookie' ? 200 : m.mode === 'team' ? 120 : 0),
+    safeUntil: m.tick + (ticks(m.difficulty === 'rookie' ? 10 : m.mode === 'team' ? 6 : 0)),
     seq: 0,
     lastInput: 0,
     ai: Math.random(),
@@ -835,6 +844,7 @@ function respawn(m, p) {
     shotSeq: 0,
     held: p.held || 0,
   });
+  restRecoil(p);
   if (p.bot)
     p.mind = {
       scan: 0,
@@ -1121,7 +1131,7 @@ function scan(m, p, brain, map, level) {
     if (Math.abs(p.x - q.x) > 44 || Math.abs(p.z - q.z) > 44) continue;
     const d = dist(p, q);
     if (d > level.range) continue;
-    const audible = m.tick - q.lastShot < 20 && q.report && dist(p, q.report) < 25;
+    const audible = m.tick - q.lastShot < ticks(1) && q.report && dist(p, q.report) < 25;
     if (audible) heard = { x: q.report.x, z: q.report.z };
     if (d > 3.25 && !audible && Math.abs(angle(bearing(p, q) - p.yaw)) > 1.35) continue;
     if (!lineOfSight(p, q, map, m.smokes)) continue;
@@ -1153,12 +1163,12 @@ function scan(m, p, brain, map, level) {
 // physical landings in each direction, so stacked flights never shortcut
 // through a ceiling. Other bots remain committed to the objective.
 function investigate(m, map) {
-  if (m.tick % 10 !== 1) return;
+  if (m.tick % ticks(0.5) !== 1) return;
   for (const q of m.players.values()) {
     if (q.bot || q.hp <= 0 || q.disconnected) continue;
     // Old room records can lack a sound origin. Pin it once rather than
     // allowing hearing to follow the player through a wall on every scan.
-    const audible = m.tick - q.lastShot <= 42 && (q.report ??= { x: q.x, y: q.y, z: q.z });
+    const audible = m.tick - q.lastShot <= ticks(2.1) && (q.report ??= { x: q.x, y: q.y, z: q.z });
     const clue = audible || q;
     const b = nearBuilding(clue.x, clue.z);
     if (!b || Math.abs(clue.x - b.x) >= b.w / 2 || Math.abs(clue.z - b.z) >= b.d / 2) continue;
@@ -1239,7 +1249,7 @@ function raidTarget(m, p, dt) {
   if (!r.path.length || r.stuck > 2) {
     p.mind.raid = null;
     p.mind.routeAt = 0;
-    p.raidAfter = m.tick + 400;
+    p.raidAfter = m.tick + ticks(20);
     return;
   }
   return r.path[0];
@@ -1290,7 +1300,7 @@ function botInput(m, p, map, dt) {
     const offset = 0.84 * Math.sin(t * 3.7) + 0.55 * Math.cos(t * 5.6 + 1);
     const wanted = bearing(p, sensed),
       aim = wanted + Math.atan2(error * offset, Math.max(1, d));
-    const pitch = Math.atan2(eye(sensed) - 0.36 - eye(p) + error * 0.5 * Math.sin(t * 4.6), d);
+    const pitch = Math.atan2(eye(sensed) - 0.42 - eye(p) + error * 0.5 * Math.sin(t * 4.6), d);
     const yaw = angle(p.yaw + clamp(angle(aim - p.yaw), -dt * level.turn, dt * level.turn));
     if (brain.react <= 0 && brain.burst <= 0 && brain.rest <= 0) {
       brain.burst = (0.18 + level.skill * 0.003 + Math.random() * 0.14) * level.burst;
@@ -1423,50 +1433,20 @@ function positionAt(q, rewind) {
     t = f - i;
   if (t < 0.001) return a;
   return {
+    ...(t < 0.5 ? a : b),
     x: a.x + (b.x - a.x) * t,
     z: a.z + (b.z - a.z) * t,
     y: a.y + (b.y - a.y) * t,
-    crouch: t < 0.5 ? a.crouch : b.crouch,
+    yaw: a.yaw + angle(b.yaw - a.yaw) * t,
   };
 }
-// Intersect the ray with three vertical body regions. The first entry into
-// the silhouette wins, even when an edge of cover is in front of its center.
-const regions = [
-  [1.695, 1.87, 0.155],
-  [0.79, 1.695, 0.31],
-  [0.05, 0.79, 0.245],
-];
-function bodyHit(p, q, dx, dz, y, slope, max) {
-  const ox = q.x - p.x,
-    oz = q.z - p.z,
-    t = ox * dx + oz * dz,
-    side = ox * dz - oz * dx;
-  if (Math.abs(side) > 0.33 || t < 0 || t > max + 0.33) return null;
-  const height = q.y || 0,
-    crouch = q.crouch ? 0.38 : 0;
-  let hit = null;
-  for (let i = 0; i < regions.length; i++) {
-    const [lo, hi, r] = regions[i];
-    if (Math.abs(side) > r) continue;
-    const w = Math.sqrt(Math.max(0, r * r - side * side));
-    let near = Math.max(0, t - w),
-      far = Math.min(max, t + w);
-    const foot = height + lo - (i === 2 ? 0 : crouch),
-      top = height + hi - crouch;
-    if (Math.abs(slope) < 1e-8) {
-      if (y < foot || y > top) continue;
-    } else {
-      const a = (foot - y) / slope,
-        b = (top - y) / slope;
-      near = Math.max(near, Math.min(a, b));
-      far = Math.min(far, Math.max(a, b));
-    }
-    if (near <= far && near < max) {
-      hit = { distance: near, headshot: i === 0, limb: i === 2 };
-      max = near;
-    }
-  }
-  return hit;
+// How far back this shooter's screen was. The client names the moment it drew.
+// The measured round trip bounds that claim, so it cannot reach further.
+function rewindFor(m, p) {
+  if (p.bot || m.mode !== 'team') return 0;
+  const rtt = finite(p.rttMs) / 1000;
+  const claimed = p.input.view > 0 ? (m.tick - p.input.view) * TICK : rtt + 0.055;
+  return clamp(claimed, 0, Math.min(MAX_REWIND, rtt + 0.13)) * RATE;
 }
 function damageFixture(m, p, part, damage) {
   if (!part || part.breakId === undefined || m.zone.broken.includes(part.breakId)) return;
@@ -1510,12 +1490,18 @@ function shoot(m, p, map) {
   p.safeUntil = 0;
   p.protect = 0;
   const movement = Math.min(1, Math.hypot(p.vx, p.vz) / 5);
+  // Aimed fire goes where the sight points. Only hip fire, running and
+  // jumping scatter. The climb itself is the weapon's fixed path.
   const spread =
     w.spread *
-    ((p.aim ? 0.1 : 0.65) + movement * (p.aim ? 0.22 : 0.5) + p.recoil * 0.29 + (!p.grounded ? 0.7 : 0)) *
+    ((p.aim ? 0.03 : 0.65) +
+      movement * (p.aim ? 0.2 : 0.5) +
+      (p.aim ? 0 : p.recoil * 0.29) +
+      (!p.grounded ? 0.7 : 0)) *
     (p.crouch ? 0.76 : 1);
-  const yaw = angle(p.yaw + (Math.random() - 0.5) * spread);
-  const pitch = p.pitch + (Math.random() - 0.5) * spread + p.recoil * (p.aim ? 0.003 : 0.006);
+  const yaw = angle(p.yaw + (Math.random() - 0.5) * spread + (p.punchYaw || 0));
+  const pitch = p.pitch + (Math.random() - 0.5) * spread + (p.punchPitch || 0);
+  if (!p.bot) kickRecoil(p, p.weapon, w.recoil * (p.crouch ? 0.85 : 1));
   const y = eye(p),
     dx = -Math.sin(yaw),
     dz = -Math.cos(yaw),
@@ -1525,10 +1511,10 @@ function shoot(m, p, map) {
   let nearest = sightDistance(p.x, y, p.z, dx, slope, dz, map, range, trace);
   let victim = null,
     contact = null;
-  const rewind = !p.bot && m.mode === 'team' ? clamp((finite(p.rttMs) + 55) / 50, 0, 3) : 0;
+  const rewind = rewindFor(m, p);
   for (const q of m.players.values()) {
     if (q.team === p.team || q.hp <= 0 || q.protect > 0 || (p.bot && botGrace(m, q))) continue;
-    const h = bodyHit(p, positionAt(q, rewind), dx, dz, y, slope, nearest);
+    const h = traceBody(p.x, y, p.z, dx, slope, dz, positionAt(q, rewind), nearest);
     if (!h) continue;
     nearest = h.distance;
     victim = q;
@@ -1598,12 +1584,12 @@ function shoot(m, p, map) {
   const factor = !p.bot ? 1 : victim.bot ? Math.max(0.65, p.profile.damage) : p.profile.damage;
   const damage =
     m.rule === 'precision'
-      ? Math.round((contact.limb ? 70 : 100) * factor)
+      ? Math.round((contact.part === 'leg' ? 70 : 100) * factor)
       : Math.round(
           w.damage *
             factor *
             falloff *
-            (contact.headshot ? (p.weapon === 'TERN' ? 1.95 : 1.65) : contact.limb ? 0.77 : 1),
+            (contact.headshot ? (p.weapon === 'TERN' ? 1.95 : 1.65) : contact.part === 'leg' ? 0.77 : 1),
         );
   applyDamage(m, p, victim, damage, e, p.weapon);
 }
@@ -2179,11 +2165,24 @@ export function advance(m, dt = TICK) {
       continue;
     }
     if (m.mode === 'team') {
-      p.history.push({ x: p.x, y: p.y, z: p.z, crouch: p.crouch });
-      if (p.history.length > 4) p.history.shift();
+      p.history.push({
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        yaw: p.yaw,
+        pitch: p.pitch,
+        vx: p.vx,
+        vz: p.vz,
+        crouch: p.crouch,
+        slide: p.slide,
+        sprint: p.sprint,
+        aim: p.aim,
+      });
+      if (p.history.length > ticks(MAX_REWIND) + 1) p.history.shift();
     }
     p.protect = Math.max(0, p.protect - dt);
     p.recoil *= Math.exp(-dt * 5);
+    settleRecoil(p, dt, stats(WEAPONS[p.weapon], p.build).delay);
     p.firing = Math.max(0, p.firing - dt);
     p.cooldown = p.cooldown > 0 ? p.cooldown - dt : 0;
     if (p.regen > 0) p.regen = Math.max(0, p.regen - dt);
@@ -2198,12 +2197,12 @@ export function advance(m, dt = TICK) {
     }
     let i = p.bot
       ? botInput(m, p, map, dt)
-      : m.tick - p.lastInput > 7 || p.disconnected
+      : m.tick - p.lastInput > ticks(0.35) || p.disconnected
         ? sanitizeInput({ yaw: p.yaw, pitch: p.pitch })
         : p.input;
     // Never extrapolate a stale trigger into another shot. A real press may
-    // arrive one sample early due to the independently phased 20 Hz clocks.
-    if (!p.bot && i.fire && m.tick - p.lastInput > 1) i = { ...i, fire: false };
+    // arrive one sample early due to the independently phased clocks.
+    if (!p.bot && i.fire && m.tick - p.lastInput > ticks(0.07)) i = { ...i, fire: false };
     const held = !p.disconnected && p.intent;
     const tap = held?.tap;
     if (p.intent && !p.disconnected) {
@@ -2248,7 +2247,7 @@ export function advance(m, dt = TICK) {
     }
     if ((i.reload || !p.ammo) && p.ammo < w.mag && !p.reloading) p.reloading = w.reload;
     if (!p.ammo || p.reloading || p.disconnected) p.bufferedShot = null;
-    else if (tap && p.cooldown > 1e-7 && p.cooldown <= TICK + 1e-7) p.bufferedShot = { seq: tap };
+    else if (tap && p.cooldown > 1e-7 && p.cooldown <= 0.05 + 1e-7) p.bufferedShot = { seq: tap };
     p.trigger =
       (i.fire || !!p.bufferedShot) && p.ammo > 0 && p.cooldown <= 1e-7 && !p.reloading && !p.disconnected;
     if (p.trigger) {
@@ -2294,6 +2293,15 @@ export function advance(m, dt = TICK) {
                   : 30))
   )
     roundEnd(m);
+}
+// One network frame: every event from the ticks inside it reaches the players.
+export function advanceFrame(m) {
+  const events = [];
+  for (let i = 0; i < Math.round(NET * RATE); i++) {
+    advance(m);
+    events.push(...m.events);
+  }
+  m.events = events;
 }
 export function applyInput(m, p, v) {
   const i = sanitizeInput(v);

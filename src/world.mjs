@@ -828,13 +828,10 @@ export class World {
         actor.rotation.y = self ? inp.yaw : p.yaw;
         u.life = p.life;
       }
-      // Correct the interpolation lag for moving actors. A short, bounded
-      // lead decays on packet loss and never advances a body for a full gap.
-      const lead =
-        !self && !p.disconnected && p.hp > 0 ? Math.max(0, Math.min(0.044, 0.11 - (this.packetAge || 0))) : 0;
-      pos.x = damp(pos.x, p.x + lead * (p.vx || 0), 18, dt);
-      pos.z = damp(pos.z, p.z + lead * (p.vz || 0), 18, dt);
-      if (!self) actor.rotation.y += angle(p.yaw - actor.rotation.y) * (1 - Math.exp(-dt * 17));
+      // Remote poses already sit between two server snapshots.
+      pos.x = p.x;
+      pos.z = p.z;
+      if (!self) actor.rotation.y = p.yaw;
       // Keep tracking every body, but skin only visible poses. At long range
       // interpolate the world transform every frame and amortize bone updates.
       const probe = this.poseBounds;

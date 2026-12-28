@@ -1,22 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  MAPS,
-  CROSSING,
-  TICK,
-  WEAPONS,
-  matchMap,
-  blocked,
-  routeTo,
-  lineOfSight,
-  createMatch,
-  addPlayer,
-  applyInput,
-  advance,
-  snapshot,
-  move,
-  sanitizeInput,
-} from '../src/sim.mjs';
+import { TICK, advance } from './steps.mjs';
+import { MAPS, CROSSING, WEAPONS, matchMap, blocked, routeTo, lineOfSight, createMatch, addPlayer, applyInput, snapshot, move, sanitizeInput } from '../src/sim.mjs';
+import { traceBody } from '../src/hitbox.mjs';
 
 function ticks(m, n) {
   for (let i = 0; i < n; i++) advance(m);
@@ -73,8 +59,8 @@ test('stage advantage reduces redeployment by 400 ms for its winning side only',
   applyInput(m, a, { seq: 1, fire: true, yaw: Math.PI });
   applyInput(m, b, { seq: 1, fire: true, yaw: 0 });
   advance(m);
-  assert.equal(a.dead, 2.6);
-  assert.equal(b.dead, 3);
+  assert.ok(Math.abs(b.dead - a.dead - 0.4) < 1e-9);
+  assert.ok(b.dead > 2.9 && b.dead <= 3);
 });
 
 test('both shutters block movement and visibility until breached, isolated by room and round', () => {
@@ -158,15 +144,20 @@ test('every tap phase across all weapons fires twice, never repeats a stale trig
     }
 });
 
-test('level first shots at 8 metres hit the upper torso instead of automatically scoring headshots', () => {
-  for (const [weapon, w] of Object.entries(WEAPONS)) {
-    const m = createMatch();
-    const a = player(m, 'a', weapon),
-      b = player(m, 'b', 'VELA', 0, -4);
-    applyInput(m, a, { seq: 1, fire: true, aim: true });
-    advance(m);
-    assert.equal(m.events[0].headshot, false);
-    assert.equal(b.hp, 100 - w.damage);
+test('a shot scores the body part it is drawn on, standing and crouched', () => {
+  for (const crouch of [false, true]) {
+    const target = { x: 0, y: 0, z: -4, yaw: 0, pitch: 0, crouch };
+    const at = (height, x = 0) => {
+      const slope = (height - 1.63) / 8;
+      return traceBody(x, 1.63, 4, 0, slope, -1, target, 40)?.part ?? null;
+    };
+    const drop = crouch ? 0.36 : 0;
+    assert.equal(at(1.65 - drop), 'head');
+    assert.equal(at(1.95 - drop), null);
+    assert.equal(at(1.24 - drop, -0.1), 'chest');
+    assert.equal(at(crouch ? 0.25 : 0.55, 0.12), 'leg');
+    assert.equal(at(0.35, 0.45), null);
+    assert.equal(at(1.65 - drop, 0.3), null);
   }
 });
 

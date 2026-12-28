@@ -1,22 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  addPlayer,
-  advance,
-  applyInput,
-  blocked,
-  createMatch,
-  lineOfSight,
-  MAPS,
-  move,
-  routeTo,
-  sanitizeInput,
-  sightDistance,
-  snapshot,
-  syncBots,
-  TICK,
-  WEAPONS,
-} from '../src/sim.mjs';
+import { advance, TICK, justStarted } from './steps.mjs';
+import { addPlayer, applyInput, blocked, createMatch, lineOfSight, MAPS, move, routeTo, sanitizeInput, sightDistance, snapshot, syncBots, WEAPONS } from '../src/sim.mjs';
 
 const controls = (s = {}) => sanitizeInput({ seq: 1, ...s });
 function pair(mode = 'offline', weapon = 'VELA') {
@@ -143,19 +128,19 @@ test('a full-height obstacle, a friendly, and an active shield all prevent damag
 test('server-side history corrects a fast moving target and cannot leak into a respawn', () => {
   const { m, a, b } = pair('team');
   a.rttMs = 100000;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 6; i++) {
     b.x = i;
     advance(m);
   }
-  b.x = 3;
+  b.x = 6;
   applyInput(m, a, { seq: 1, aim: true, fire: true });
   advance(m);
   assert.equal(m.events[0].hit, null);
   applyInput(m, a, { seq: 2, fire: false });
-  b.x = 0;
-  advance(m);
-  b.x = 0;
-  advance(m);
+  for (let i = 0; i < 4; i++) {
+    b.x = 0;
+    advance(m);
+  }
   b.x = 2;
   advance(m);
   b.x = 3;
@@ -180,7 +165,7 @@ test('round score finalizes on the winning shot and resets neutral after intermi
   assert.equal(a.kills, 1);
   assert.equal(m.score[0], 30);
   assert.equal(m.events.at(-1).type, 'finish');
-  assert.equal(m.finished, 8);
+  justStarted(m.finished, 8);
   for (let t = 0; t < 160; t++) advance(m);
   assert.equal(m.round, 2);
   assert.equal(m.finished, 0);
@@ -195,11 +180,11 @@ test('protected idle players, delayed healing and reload are simulation-owned', 
   b.hp = 50;
   b.regen = 5;
   a.ammo = 2;
-  applyInput(m, a, { seq: 1, fire: true, ammo: 999, health: 999 });
+  applyInput(m, a, { seq: 1, fire: true, yaw: 2, ammo: 999, health: 999 });
   advance(m);
   assert.equal(a.ammo, 1);
   for (let i = 0; i < 7; i++) {
-    applyInput(m, a, { seq: i + 2, fire: true });
+    applyInput(m, a, { seq: i + 2, fire: true, yaw: 2 });
     advance(m);
   }
   assert.equal(a.ammo, 0);

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 // submission to exercise exactly-once persistence under network retries.
 const fixture = `
 import game,{MatchRoom as Room} from './src/worker.mjs';
-import {createMatch,advance,addPlayer} from './src/sim.mjs';
+import {createMatch,advanceFrame as advance,addPlayer} from './src/sim.mjs';
 export default {
   fetch(r,env){
     if(new URL(r.url).pathname==='/test-round') return env.MATCH.getByName('qa-match').fetch(r);
@@ -41,13 +41,13 @@ export class MatchRoom extends Room {
       m.time=kind==='short'?8:21;
       for(const p of [a,b])Object.assign(p,{x:0,z:p===a?2:-2,yaw:0});
       if(kind==='bot'){m.players.delete(b.id);addPlayer(m,b.id,'Practice','VELA',true,1);}
-      for(let i=0;i<440 && !m.finished;i++) {
-        if (i%20===0 || i>=401 && i<=417){
+      for(let i=0;i<660 && !m.finished;i++) {
+        if (i%30===0 || i>=601 && i<=626){
           for (const peer of peers) {
             const shooter=peer===peers[0];
-            const input={type:'input',seq:round*1000+i,aim:true,yaw:(shooter?0:Math.PI)+(i<400&&i%40===0?.06:0),pitch:shooter?-.09:0,fire:shooter&&i>=401,reload:true};
+            const input={type:'input',seq:round*1000+i,aim:true,yaw:(shooter?0:Math.PI)+(i<600&&i%60===0?.06:0),pitch:shooter?-.09:0,fire:shooter&&i>=601,reload:true};
             // Aiming through the opening is deliberate. Avoid reloading once the short burst begins.
-            if(i>=400)input.reload=false;
+            if(i>=600)input.reload=false;
             await this.message(peer,JSON.stringify(input));
 
           }

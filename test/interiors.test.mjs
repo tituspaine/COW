@@ -1,19 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  addPlayer,
-  advance,
-  applyInput,
-  createMatch,
-  lineOfSight,
-  matchMap,
-  move,
-  sanitizeInput,
-  sightDistance,
-  snapshot,
-  TICK,
-  WEAPONS,
-} from '../src/sim.mjs';
+import { advance, TICK } from './steps.mjs';
+import { addPlayer, applyInput, createMatch, lineOfSight, matchMap, move, sanitizeInput, sightDistance, snapshot, WEAPONS } from '../src/sim.mjs';
 import { BASEMENTS, BUILDINGS, LEVEL } from '../src/interiors.mjs';
 
 function play(m, p, controls = {}) {
@@ -99,10 +87,10 @@ test('intact glass allows sight but absorbs one shot before exposing the target'
   Object.assign(a, { x: b.x + b.w / 2 + 1, z: b.z - 2.35, cooldown: 0 });
   Object.assign(target, { x: b.x, z: a.z, protect: 0 });
   assert.ok(lineOfSight(a, target, matchMap('crossing')));
-  const damage = play(m, a, { yaw: Math.PI / 2, fire: true, aim: true });
+  const damage = play(m, a, { yaw: Math.PI / 2, pitch: -0.05, fire: true, aim: true });
   assert.ok(damage.some((e) => e.type === 'break' && e.kind === 'glass'));
   assert.equal(target.hp, 100);
-  for (let n = 0; n < 3; n++) play(m, a, { yaw: Math.PI / 2, fire: true, aim: true });
+  for (let n = 0; n < 3; n++) play(m, a, { yaw: Math.PI / 2, pitch: -0.05, fire: true, aim: true });
   assert.equal(target.hp, 100 - WEAPONS.VELA.damage);
 });
 test('jumping from the street shatters the window and carries the player inside', () => {
@@ -148,7 +136,7 @@ test('arsenal cycles the weapon and magazine on every elimination, resets next r
     a.cooldown = 0;
     b.hp = 1;
     b.dead = 0;
-    const events = play(m, a, { fire: true, aim: true });
+    const events = play(m, a, { fire: true, aim: true, pitch: -0.05 });
     assert.equal(a.weapon, weapon);
     assert.equal(a.ammo, WEAPONS[weapon].mag);
     assert.ok(events.some((e) => e.type === 'progression' && e.weapon === weapon));

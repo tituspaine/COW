@@ -1,4 +1,4 @@
-import { createMatch, addPlayer, syncBots, advance, applyInput, snapshot, TICK } from './sim.mjs';
+import { createMatch, addPlayer, syncBots, advanceFrame, applyInput, snapshot, NET } from './sim.mjs';
 let match = null,
   timer = null,
   paused = false,
@@ -11,9 +11,9 @@ function step() {
   last = now;
   if (paused || !match) return;
   acc += dt;
-  while (acc >= TICK) {
-    acc -= TICK;
-    advance(match);
+  while (acc >= NET) {
+    acc -= NET;
+    advanceFrame(match);
     self.postMessage(snapshot(match));
   }
 }
@@ -33,7 +33,7 @@ self.onmessage = ({ data: m }) => {
     last = performance.now();
     acc = 0;
     self.postMessage(snapshot(match));
-    timer = setInterval(step, TICK * 1000);
+    timer = setInterval(step, NET * 1000);
   } else if (m.type === 'input' && match) {
     applyInput(match, match.players.get(id), m);
   } else if (m.type === 'pause') {

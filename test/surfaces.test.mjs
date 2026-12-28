@@ -1,18 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  addPlayer,
-  advance,
-  applyInput,
-  blocked,
-  createMatch,
-  lineOfSight,
-  matchMap,
-  move,
-  sanitizeInput,
-  snapshot,
-  TICK,
-} from '../src/sim.mjs';
+import { advance, TICK } from './steps.mjs';
+import { addPlayer, applyInput, blocked, createMatch, lineOfSight, matchMap, move, sanitizeInput, snapshot } from '../src/sim.mjs';
 import { BUILDINGS } from '../src/interiors.mjs';
 
 function travel(name, hz, x, z, yaw = 0, slide = true) {

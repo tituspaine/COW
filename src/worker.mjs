@@ -4,11 +4,13 @@ import {
   VERSION,
   MAPS,
   WEAPONS,
+  NET,
   TICK,
+  ticks,
   createMatch,
   addPlayer,
   applyInput,
-  advance,
+  advanceFrame,
   snapshot,
   syncBots,
   sanitizeInput,
@@ -244,8 +246,8 @@ export class MatchRoom extends DurableObject {
       ...(shard ? { shard } : {}),
     });
     if (!this.timer) {
-      const pulse = matchClock(Date.now(), TICK * 1000, () => this.step());
-      this.timer = setInterval(() => pulse(Date.now()), TICK * 1000);
+      const pulse = matchClock(Date.now(), NET * 1000, () => this.step());
+      this.timer = setInterval(() => pulse(Date.now()), NET * 1000);
     }
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -668,7 +670,7 @@ export class MatchRoom extends DurableObject {
       this.radio(peer, x, now);
       return;
     }
-    peer.tokens = Math.min(125, peer.tokens + (now - peer.stamp) * 0.05);
+    peer.tokens = Math.min(125, peer.tokens + (now - peer.stamp) * 0.075);
     peer.stamp = now;
     if (--peer.tokens < 0) {
       this.remove(peer, true, 1008, 'Rate limit');
@@ -797,7 +799,7 @@ export class MatchRoom extends DurableObject {
         !s ||
         s.round !== m.round ||
         devices.get(seat.device) !== 1 ||
-        s.ticks * TICK < 20 ||
+        s.ticks * NET < 20 ||
         !(s.kills + s.deaths)
       )
         continue;
@@ -933,7 +935,7 @@ export class MatchRoom extends DurableObject {
         this.send(peer, legacy);
         continue;
       }
-      if (changed || state.tick % 120 === 0 || columns.length > 64 || peer.base !== previous.tick) {
+      if (changed || state.tick % ticks(6) === 0 || columns.length > 64 || peer.base !== previous.tick) {
         full ??= JSON.stringify({ ...state, columns });
         this.send(peer, full);
       } else {
@@ -976,9 +978,9 @@ export class MatchRoom extends DurableObject {
     for (const seat of this.seats.values()) if (seat.expires <= now) this.release(seat);
     this.maybeStop();
     if (!this.match || !this.seats.size) return;
-    if (this.match.tick % 40 === 0) syncBots(this.match);
+    if (this.match.tick % ticks(2) < 2) syncBots(this.match);
     const playing = !this.match.finished;
-    advance(this.match);
+    advanceFrame(this.match);
     if (playing && this.publicRoom) this.trackStandings();
     if (!this.connections.size) return;
     const m = this.match,

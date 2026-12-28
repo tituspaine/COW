@@ -3,16 +3,8 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import { BUILDINGS } from '../src/interiors.mjs';
 import { rooms } from '../src/architecture.mjs';
-import {
-  createMatch,
-  addPlayer,
-  advance,
-  applyInput,
-  lineOfSight,
-  matchMap,
-  snapshot,
-  TICK,
-} from '../src/sim.mjs';
+import { advance, TICK } from './steps.mjs';
+import { createMatch, addPlayer, applyInput, lineOfSight, matchMap, snapshot } from '../src/sim.mjs';
 
 function shoot(m, player, b, panel, offset = 0) {
   Object.assign(player, {

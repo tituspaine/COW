@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stats, cleanBuild, cleanBuilds, standard, encodeBuild, decodeBuild } from '../src/armory.mjs';
-import { WEAPONS, createMatch, addPlayer, snapshot, applyInput, advance } from '../src/sim.mjs';
+import { advance, justStarted } from './steps.mjs';
+import { WEAPONS, createMatch, addPlayer, snapshot, applyInput } from '../src/sim.mjs';
 
 test('Server validates every digit and rejects unsupported parts without accepting stat overrides', () => {
   for (const raw of [null, 1111111, {}, ['0000000'], '9999999', '123', '2222226', '3333333', '2222225\n'])
@@ -49,7 +50,7 @@ test('Equipped magazine and reload are authoritative and persist through respawn
     p.ammo = 1;
     applyInput(m, p, { reload: true, seq: 1 });
     advance(m);
-    assert.equal(p.reloading, w.reload);
+    justStarted(p.reloading, w.reload);
     p.hp = 0;
     p.dead = 0.01;
     advance(m);

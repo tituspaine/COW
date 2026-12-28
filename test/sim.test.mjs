@@ -1,19 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  createMatch,
-  addPlayer,
-  applyInput,
-  advance,
-  MAPS,
-  blocked,
-  syncBots,
-  move,
-  sanitizeInput,
-  wallDistance,
-  WEAPONS,
-  snapshot,
-} from '../src/sim.mjs';
+import { advance } from './steps.mjs';
+import { createMatch, addPlayer, applyInput, MAPS, blocked, syncBots, move, sanitizeInput, wallDistance, WEAPONS, snapshot } from '../src/sim.mjs';
 test('invalid numeric inputs and diagonal acceleration rejected', () => {
   const i = sanitizeInput({ x: 999, z: 999, yaw: Infinity, pitch: NaN });
   assert.equal(i.yaw, 0);

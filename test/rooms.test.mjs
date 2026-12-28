@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import { BUILDINGS, AID, BREAKABLES, interiorRay } from '../src/interiors.mjs';
 import { rooms } from '../src/architecture.mjs';
-import { addPlayer, advance, createMatch, matchMap } from '../src/sim.mjs';
+import { advance } from './steps.mjs';
+import { addPlayer, createMatch, matchMap } from '../src/sim.mjs';
 
 test('all 22 distinct addresses have usable powered first aid and visible stock fixtures', () => {
   assert.equal(new Set(BUILDINGS.map((b) => b.title)).size, 22);

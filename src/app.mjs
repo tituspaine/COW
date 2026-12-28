@@ -9,7 +9,10 @@ import { World } from './world.mjs';
 import { preload } from './terrain.mjs';
 import { createTransport } from './voice.mjs';
 import { createSound } from './sound.mjs';
-import { MAPS, WEAPONS, VERSION, TICK, move, angle, clamp, lineOfSight, matchMap } from './sim.mjs';
+import { MAPS, WEAPONS, VERSION, NET, move, angle, clamp, lineOfSight, matchMap } from './sim.mjs';
+import { kickRecoil, restRecoil, settleRecoil } from './recoil.mjs';
+import { createTimeline } from './timeline.mjs';
+import { askForTilt, createPad, createTilt } from './extras.mjs';
 const $ = (id) => document.getElementById(id),
   setText = (id, value) => {
     const el = $(id);
@@ -39,6 +42,8 @@ let prefs = {
   music: get('music', 0.45),
   invert: get('invert', false),
   assist: get('assist', true),
+  tilt: get('tilt', false),
+  tiltSpeed: get('tiltSpeed', 1),
   stats: get('stats', false),
 };
 const audio = createSound(),
@@ -89,6 +94,12 @@ let chatOpen = false,
   participated = '',
   completed = '';
 const watchInput = { x: 0, z: 0, yaw: 0, pitch: 0, fire: false, aim: false };
+const timeline = createTimeline();
+// The local copy of the weapon climb. It moves the camera at once. The server
+// computes the same path for the shot itself.
+const punch = { pitch: 0, yaw: 0, view: { pitch: 0, yaw: 0 } };
+restRecoil(punch);
+let shown = [];
 const frameHistory = new Float32Array(600);
 let frameN = 0;
 let world,
@@ -143,6 +154,7 @@ $('cancelDeploy').onclick = () => leave();
 const transport = createTransport({
   onWelcome(m) {
     id = m.id;
+    timeline.reset();
     lastTick = -1;
     predicted = me = null;
     pending = [];
@@ -168,7 +180,14 @@ $('quality').value = prefs.quality;
 $('sensitivity').value = prefs.sensitivity;
 $('adsSensitivity').value = prefs.adsSensitivity;
 $('autoADS').checked = prefs.autoADS;
-for (let k of ['reduced', 'sfx', 'assist', 'stats']) $(k).checked = prefs[k];
+$('tiltSpeed').value = prefs.tiltSpeed;
+for (const k of ['tiltRow', 'tiltSpeedRow'])
+  show(k, matchMedia('(pointer: coarse)').matches && 'DeviceMotionEvent' in window);
+// Phones only grant motion access from a tap, once per visit.
+$('tilt').onchange = async () => {
+  if ($('tilt').checked && !(await askForTilt())) $('tilt').checked = false;
+};
+for (let k of ['reduced', 'sfx', 'assist', 'stats', 'tilt']) $(k).checked = prefs[k];
 $('gyro').checked = prefs.invert;
 setText('build', 'COW MOBILE   /   ' + VERSION);
 let urlParams = new URLSearchParams(location.search);
@@ -374,6 +393,8 @@ $('closeSettings').onclick = () => {
     music: +$('music').value,
     invert: $('gyro').checked,
     assist: $('assist').checked,
+    tilt: $('tilt').checked,
+    tiltSpeed: +$('tiltSpeed').value,
     stats: $('stats').checked,
   };
   for (let k in prefs) set(k, prefs[k]);
@@ -386,9 +407,45 @@ $('closeSettings').onclick = () => {
 };
 $('play').onclick = () => {
   if (!$('warning').classList.contains('hidden') || running) return;
+  if (prefs.tilt) askForTilt();
   audio.init(prefs.sfx);
   start();
 };
+const tilt = createTilt((yaw, pitch) => {
+  if (!active() || !me || me.hp <= 0 || (world?.aimBlend || 0) < 0.5) return;
+  inp.yaw = angle(inp.yaw + yaw * prefs.tiltSpeed);
+  inp.pitch = clamp(inp.pitch + pitch * prefs.tiltSpeed, -1.12, 1.12);
+});
+const readPad = createPad();
+let padMove = [0, 0],
+  padFire = false;
+function controller(dt) {
+  const pad = readPad();
+  if (!pad) return;
+  if (pad.lost || !active()) {
+    if (pad.pause && running) togglePause();
+    if (padFire || padMove[0] || padMove[1]) {
+      padFire = false;
+      padMove = [0, 0];
+      mouseDown = manualAim = false;
+      triggerState();
+    }
+    return;
+  }
+  if (pad.pause) return togglePause();
+  padMove = pad.move;
+  look(pad.look[0] * 1150 * dt, pad.look[1] * 760 * dt);
+  if (pad.aim !== manualAim || pad.fire !== padFire) {
+    manualAim = pad.aim;
+    mouseDown = padFire = pad.fire;
+    if (pad.firePressed) startFire();
+    else triggerState();
+  }
+  if (pad.jump) queueJump();
+  if (pad.crouch) toggleCrouch();
+  if (pad.reload) inp.reload = true;
+  if (pad.tool) queueTool(pad.tool);
+}
 function resetInput() {
   keys.clear();
   drags.clear();
@@ -422,6 +479,8 @@ function resetInput() {
 function start() {
   const stamp = ++session;
   seq = 0;
+  timeline.reset();
+  shown = [];
   pending = [];
   lastTick = -1;
   netAt = performance.now();
@@ -589,6 +648,7 @@ function receive(s) {
   const prev = me,
     now = performance.now();
   lastTick = s.tick;
+  timeline.push(s.tick, s.players, now);
   netAt = now;
   roundState = s;
   players = s.players;
@@ -731,15 +791,16 @@ function receive(s) {
     document.querySelectorAll('.score').forEach((e, i) => e.classList.toggle('mine', i === me.team));
     $('team').style.color = me.team ? '#ff986a' : '#8acaff';
     lastHp = 100;
+    restRecoil(punch);
     shotTime = now;
     clearThrow();
     resetTools();
     setCrouch(false);
     inp.slide = false;
   }
-  pending = pending.filter((x) => x.seq > me.seq).slice(-8);
+  pending = pending.filter((x) => x.seq > me.seq).slice(-12);
   let next = { ...me };
-  for (let x of pending) move(next, x, layout, TICK);
+  for (let x of pending) move(next, x, layout, NET);
   if (!predicted || Math.hypot(predicted.x - next.x, predicted.z - next.z) > 1.5 || me.hp <= 0)
     predicted = next;
   else {
@@ -747,9 +808,9 @@ function receive(s) {
       z = predicted.z,
       y = predicted.y;
     predicted = next;
-    predicted.x = x + (next.x - x) * 0.36;
-    predicted.z = z + (next.z - z) * 0.36;
-    predicted.y = next.grounded || Math.abs(next.y - y) > 1 ? next.y : y + (next.y - y) * 0.48;
+    predicted.x = x + (next.x - x) * 0.26;
+    predicted.z = z + (next.z - z) * 0.26;
+    predicted.y = next.grounded || Math.abs(next.y - y) > 1 ? next.y : y + (next.y - y) * 0.36;
   }
   if (lastHp > me.hp) {
     injuryUntil = now + 490;
@@ -1286,6 +1347,8 @@ function feedback(now) {
     return;
   shotTime = now + stats(WEAPONS[me.weapon], me.build).delay * 1000;
   localShots.push(now);
+  const kit = stats(WEAPONS[me.weapon], me.build);
+  kickRecoil(punch, me.weapon, kit.recoil * (predicted?.crouch ? 0.85 : 1));
   world.pop(me.weapon, prefs.reduced);
   audio.shot({ id, weapon: me.weapon, x: me.x, z: me.z }, me, true);
 }
@@ -1521,8 +1584,8 @@ for (const action of Object.values(utilityKeys))
     if (e.detail === 0) queueTool(action);
   };
 function sample() {
-  let x = touch.x + (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
-    z = touch.z + (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0),
+  let x = touch.x + padMove[0] + (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
+    z = touch.z + padMove[1] + (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0),
     l = Math.max(1, Math.hypot(x, z));
   inp.x = x / l;
   inp.z = z / l;
@@ -1532,7 +1595,7 @@ function sample() {
     setCrouch(false);
   }
   inp.sprint =
-    (keys.has('ShiftLeft') || Math.hypot(touch.x, touch.z) > 0.92) &&
+    (keys.has('ShiftLeft') || Math.hypot(touch.x + padMove[0], touch.z + padMove[1]) > 0.92) &&
     inp.z > 0.35 &&
     !inp.aim &&
     !inp.fire &&
@@ -1548,7 +1611,7 @@ function startSending() {
     if (!gameActive || !me || document.hidden || (paused && mode === 'offline')) return;
     sample();
     sendInput();
-  }, TICK * 1000);
+  }, NET * 1000);
 }
 function sendInput() {
   let ok = active() && me.hp > 0;
@@ -1566,6 +1629,7 @@ function sendInput() {
     jump: ok && inp.jump,
     reload: ok && inp.reload,
     seq: ++seq,
+    view: Math.round(timeline.view() * 100) / 100,
   };
   if (mode === 'offline' && offlineWorker) {
     offlineWorker.postMessage({ type: 'input', ...i });
@@ -1607,7 +1671,7 @@ function markers(view) {
       'px) translate(-50%,-100%)';
   }
   if (view.hp > 0) {
-    for (let p of players) {
+    for (let p of shown) {
       if (p.id === view.id || p.hp <= 0) continue;
       let ally = p.team === me.team,
         d = Math.hypot(p.x - view.x, p.z - view.z);
@@ -1702,6 +1766,8 @@ function frame(now) {
     frames = 0;
     fpsAt = now;
   }
+  tilt(running && prefs.tilt);
+  controller(dt);
   sample();
   while (localShots.length && now - localShots[0] > Math.min(1100, 220 + ping * 1.3)) localShots.shift();
   world.packetAge = Math.max(0, now - netAt) * 0.001;
@@ -1720,11 +1786,18 @@ function frame(now) {
     Object.assign(watched, watch, { x, y, z, pitch, yaw });
     Object.assign(watchInput, { pitch, yaw, aim: watch.aim, fire: watch.firing > 0 });
   }
+  settleRecoil(punch, dt, stats(WEAPONS[me.weapon], me.build).delay);
+  const follow = 1 - Math.exp(-48 * dt);
+  punch.view.pitch += (punch.punchPitch - punch.view.pitch) * follow;
+  punch.view.yaw += (punch.punchYaw - punch.view.yaw) * follow;
+  shown = timeline.sample(now, dt);
   const lens = watched || view,
-    command = watch ? watchInput : inp;
-  world.draw(dt, lens, players, command, true, prefs.reduced);
+    command = watch
+      ? watchInput
+      : { ...inp, pitch: inp.pitch + punch.view.pitch, yaw: angle(inp.yaw + punch.view.yaw) };
+  world.draw(dt, lens, shown, command, true, prefs.reduced);
   audio.update(dt, lens, command, mapName, !paused, world.motion?.cycle);
-  audio.battle(lens, players, mapName === 'crossing' ? roundState.zone : null, world.actors);
+  audio.battle(lens, shown, mapName === 'crossing' ? roundState.zone : null, world.actors);
   if (tutorialEnds && (now > tutorialEnds || inp.fire || inp.aim || view.hp < 100)) {
     tutorialEnds = 0;
     show('firstMove', false);
