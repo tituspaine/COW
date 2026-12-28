@@ -42,6 +42,12 @@ await tab.waitForFunction('window.ready');
 fs.mkdirSync(out, { recursive: true });
 const names = only.length ? only : ['street', 'planter', 'hall', 'market', 'ads', 'squad', 'wall', 'docks', 'snow'];
 for (const name of names) {
+  const strip = { frag: [0.03, 0.12, 0.3, 0.7, 1.5, 2.6], fire: [0.3, 1.2] }[name];
+  if (strip) {
+    const list = await tab.evaluate((n, t) => window.burst(n, t), name, strip);
+    list.forEach((d, i) => fs.writeFileSync(path.join(out, name + i + '.jpg'), Buffer.from(d.split(',')[1], 'base64')));
+    continue;
+  }
   const r = await tab.evaluate((n) => window.shoot(n), name);
   fs.writeFileSync(path.join(out, name + '.jpg'), Buffer.from(r.image.split(',')[1], 'base64'));
   console.log(name.padEnd(8), r.calls, 'draws', r.triangles, 'triangles', r.textures, 'textures');

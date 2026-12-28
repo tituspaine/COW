@@ -1,8 +1,17 @@
 # COW Mobile
 
-[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.8.0
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.9.0
 
 An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The game shell installs first. Each map is saved for offline practice the first time you play it.
+
+## 0.9.0 arsenal and lobby
+
+- Six primaries: Vela rifle, Ark carbine, Tern marksman, Wasp SMG, Mako shotgun, Heron sniper.
+- Gear: frag, tripwire or incendiary; smoke, flash or stim; four perks.
+- Volumetric-style explosions, fire, smoke, debris, scorch and bullet marks.
+- Lobby: world chat, friend codes, presence, private messages and match invites. Messages are relayed, never stored.
+- Firing range in Harbor Nine, with hit rate and damage numbers.
+- Movable, resizable touch controls.
 
 ## 0.8.0 foundation
 

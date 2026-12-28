@@ -170,6 +170,7 @@ export function createLounge({ name, room, join, playing }) {
   }
   // A short card that never covers the center of the screen.
   function toast(text, actions, ms = 7000) {
+    if (!actions.length) ms = 3500;
     const t = node('div', null, 'toast');
     t.setAttribute('role', 'status');
     t.append(node('span', text));

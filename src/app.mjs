@@ -569,6 +569,7 @@ function start() {
   lounge.status('match');
   rangeShots = rangeHits = 0;
   show('rangeStats', rule === 'range');
+  $('hud').classList.toggle('atRange', rule === 'range');
   $('hud').classList.toggle('soft', prefs.reduced);
   gameActive = false;
   show('menu', false);
@@ -982,7 +983,7 @@ function receive(s) {
           : 'MOVE TO ' + e.name.toUpperCase(),
       );
     } else if (e.type === 'kill') {
-      feed.push({ text: e.by + '  ' + (WEAPONS[e.weapon]?.name.split(' ')[0] || TOOLS[e.weapon] || '›') + (e.headshot ? ' ◎' : '') + '  ' + e.name, until: now + 3700 });
+      feed.push({ text: e.by + '  ' + '[' + (WEAPONS[e.weapon] ? e.weapon[0] + e.weapon.slice(1).toLowerCase() : TOOLS[e.weapon] || 'down') + ']' + (e.headshot ? ' ◎' : '') + '  ' + e.name, until: now + 3700 });
       if (feed.length > 4) feed.shift();
       if (e.id === id) {
         hitTime = now + 1450;
@@ -1062,8 +1063,15 @@ function receive(s) {
 const TOOLS = { FRAG: 'frag', MELEE: 'blade', TRIPWIRE: 'tripwire', INCENDIARY: 'fire' };
 // Damage numbers belong to the range. In a match they would give away hits
 // through cover.
+let pellets = null;
 function pop(target, damage, head) {
   if (rule !== 'range' || !damage) return;
+  // All pellets of one shell read as one number.
+  if (pellets?.target === target && performance.now() - pellets.at < 60) {
+    pellets.sum += damage;
+    pellets.el.textContent = pellets.sum;
+    return;
+  }
   const p = players.find((q) => q.id === target),
     at = p && world.project(p.x, 1.95 + (p.y || 0), p.z);
   if (!at) return;
@@ -1073,6 +1081,7 @@ function pop(target, damage, head) {
   b.style.left = (0.5 + at.x * 0.5) * innerWidth + (Math.random() - 0.5) * 34 + 'px';
   b.style.top = (0.5 - at.y * 0.5) * innerHeight + 'px';
   $('pops').append(b);
+  pellets = { target, at: performance.now(), sum: damage, el: b };
   setTimeout(() => b.remove(), 800);
 }
 let mapAt = 0;

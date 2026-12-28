@@ -2457,3 +2457,9 @@ p {
 body.editButtons #hud{display:block!important;visibility:visible!important}
 body.editButtons #touch{display:block!important}
 body.editButtons #hud .picked{outline:2px solid var(--lime);outline-offset:4px}
+
+#gearPanel .settingsBar .primary,#loungePanel .settingsBar .primary{flex:0 0 auto;width:auto;min-width:104px;margin-left:auto;padding:0 26px;min-height:44px}
+#loungePanel .settingsBar small{flex:0 1 auto;white-space:nowrap}
+.gearPick button small{font-family:inherit}
+body.editButtons #menu{visibility:hidden}
+#hud.atRange .score{visibility:hidden}

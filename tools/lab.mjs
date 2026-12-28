@@ -1,7 +1,7 @@
 // Renders the real world from fixed cameras, without a match. Used only by
 // tools/shots.mjs. It is never part of the published build.
 import { World } from '../src/world.mjs';
-import { createMatch, addPlayer, snapshot, MAPS } from '../src/sim.mjs';
+import { createMatch, addPlayer, snapshot, MAPS, matchMap } from '../src/sim.mjs';
 const V = (map, x, z, yaw, pitch = 0, extra = {}) => ({ map, x, z, yaw, pitch, ...extra });
 export const views = {
   street: V('crossing', 0, 34, 0, 0.02),
@@ -49,5 +49,34 @@ window.shoot = async (name, quality = 'high') => {
   world.draw(0.016, me, s.players, inp, true, false);
   const { calls, triangles } = r.info.render;
   return { image: r.domElement.toDataURL('image/jpeg', 0.92), calls, triangles, textures: r.info.memory.textures };
+};
+// A strip of frames from one effect, stepped by hand.
+window.burst = async (kind, times) => {
+  await window.shoot('docks');
+  const v = views.docks,
+    m = createMatch(v.map, 'offline', 0, 'engagement');
+  const a = addPlayer(m, 'me', 'Me');
+  Object.assign(a, { x: v.x, z: v.z, yaw: v.yaw, pitch: v.pitch, protect: 0 });
+  const s = snapshot(m),
+    me = s.players[0],
+    inp = { x: 0, z: 0, yaw: v.yaw, pitch: v.pitch, aim: false, fire: false };
+  const x = v.x - Math.sin(v.yaw) * 9,
+    z = v.z - Math.cos(v.yaw) * 9;
+  world.layout = matchMap(v.map);
+  world.weaponRig.visible = false;
+  const e = world.effects;
+  e.clear();
+  if (kind === 'frag') e.explode(x, 0.1, z, world.camera.position, world.layout, false, false);
+  if (kind === 'fire') e.hazards({ fires: [{ id: 1, x, y: 0.03, z, radius: 2.4 }], mines: [{ id: 1, x: x + 3, y: 0.3, z, nx: -1, nz: 0, len: 4, live: true, team: 1 }] });
+  const out = [];
+  let t = 0;
+  for (const at of times) {
+    while (t < at) {
+      world.draw(1 / 60, me, s.players, inp, true, false);
+      t += 1 / 60;
+    }
+    out.push(world.renderer.domElement.toDataURL('image/jpeg', 0.9));
+  }
+  return out;
 };
 window.ready = true;

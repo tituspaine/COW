@@ -3,7 +3,7 @@
 import * as T from 'three';
 import { sightDistance } from './sim.mjs';
 import { burstLight } from './surface.mjs';
-const COUNT = 220,
+const COUNT = 280,
   CHUNKS = 72,
   MARKS = 120,
   SCORCH = 24;
@@ -70,7 +70,7 @@ function markAtlas() {
     g.stroke();
   }
   jag(128, 384, 20, 0.4, '#120a05ff');
-  spot(384, 384, 126, [[0, '#080706f4'], [0.35, '#0e0c0ad8'], [0.7, '#17130f70'], [1, '#1a151000']]);
+  spot(384, 384, 126, [[0, '#080706d0'], [0.25, '#0e0c0aa8'], [0.6, '#17130f58'], [1, '#1a151000']]);
   g.globalCompositeOperation = 'destination-out';
   for (let i = 0; i < 90; i++) {
     const a = rand(0, 6.283),
@@ -110,31 +110,45 @@ export function createEffects(scene, theme) {
       vertexShader: `attribute vec4 place,state,tint;varying vec2 st;varying vec4 s,c;
       void main(){st=uv;s=state;c=tint;
         vec4 p=viewMatrix*vec4(place.xyz,1.);
-        float a=state.w,co=cos(a),si=sin(a);
-        p.xy+=mat2(co,si,-si,co)*position.xy*place.w;
+        float a=state.y>2.5?state.w*.12:state.w,co=cos(a),si=sin(a);
+        vec2 q=position.xy;if(state.y>2.5)q=vec2(q.x*.95,q.y+.42);
+        p.xy+=mat2(co,si,-si,co)*q*place.w;
         p.z+=min(place.w*.32,max(0.,-p.z-.12)*.5);
         gl_Position=projectionMatrix*p;}`,
       fragmentShader: `uniform sampler2D noise;varying vec2 st;varying vec4 s,c;
-      void main(){vec2 q=st*2.-1.;float r=length(q);if(r>1.)discard;
+      void main(){vec2 q=st*2.-1.;float r=length(q);if(r>1.&&s.y<2.5)discard;
         float t=s.x,seed=s.z;
         vec2 uv=st*.42+vec2(seed*.37,seed*.73);
         float n=texture2D(noise,uv+vec2(0.,-t*.1)).r;
         n=.62*n+.38*texture2D(noise,uv*2.3+n*.12-vec2(0.,t*.22)).r;
         if(s.y<.5){
           // Hot gas: a white core cools through orange to soot, eaten by noise.
-          float heat=(1.-t)*(1.18-r*.62)+(n-.5)*1.15-t*.32;
-          float body=smoothstep(.06,.34,heat);
-          vec3 fire=mix(vec3(.10,.035,.012),vec3(1.,.27,.035),smoothstep(.12,.42,heat));
-          fire=mix(fire,vec3(1.,.74,.27),smoothstep(.42,.7,heat));
-          fire=mix(fire,vec3(1.,.97,.82),smoothstep(.7,1.02,heat));
-          float al=body*(1.-smoothstep(.72,1.,r))*c.a;
-          gl_FragColor=vec4(fire*al*1.25,al*mix(.85,.12,smoothstep(.2,.7,heat)));
+          float heat=(1.12-t*1.05)*(1.22-r*.7)+(n-.5)*1.7-t*.18;
+          float body=smoothstep(.1,.42,heat);
+          vec3 fire=mix(vec3(.13,.045,.014),vec3(1.,.27,.035),smoothstep(.14,.46,heat));
+          fire=mix(fire,vec3(1.,.62,.16),smoothstep(.46,.78,heat));
+          fire=mix(fire,vec3(1.,.95,.74),smoothstep(.78,1.14,heat));
+          float al=body*(1.-smoothstep(.62,1.,r+(n-.5)*.5))*c.a*(1.-smoothstep(.7,1.,t));
+          gl_FragColor=vec4(fire*al*1.35,al*mix(.86,.62,smoothstep(.25,.8,heat)));
+        }else if(s.y>2.5){
+          // A tongue of flame: narrow at the tip, torn upward by its own heat.
+          float up=st.y;
+          float w=texture2D(noise,vec2(st.x*.34+seed*.31,up*.4-t*.75+seed*.17)).r-.5;
+          float v=texture2D(noise,vec2(st.x*.9+seed*.7,up*.9-t*1.6)).r-.5;
+          float x=q.x+w*1.25*up;
+          float width=mix(.74,.08,pow(up,.85))*(1.-.35*t);
+          float heat=1.-abs(x)/max(width,.02)-up*.34+v*.95;
+          float al=smoothstep(.02,.42,heat)*smoothstep(0.,.13,up)*(1.-smoothstep(.72,1.,up))*sin(3.14*min(1.,t*1.04+.06))*c.a;
+          vec3 fire=mix(vec3(.85,.16,.02),vec3(1.,.5,.09),smoothstep(.2,.62,heat));
+          fire=mix(fire,vec3(1.,.86,.5),smoothstep(.68,1.2,heat));
+          gl_FragColor=vec4(fire*al*1.2,al*.24);
         }else if(s.y<1.5){
           // Smoke and dust: lit from the sky side, thinning at torn edges.
-          float edge=1.-smoothstep(.3,1.,r+(n-.5)*.9+t*.16);
-          float al=edge*c.a*(1.-t)*smoothstep(0.,.08,t);
-          float lit=.62+.36*q.y*.6-.2*q.x+(n-.5)*.95;
-          gl_FragColor=vec4(c.rgb*lit*al,al);
+          float edge=1.-smoothstep(.22,.98,r+(n-.5)*1.25+t*.1);
+          float al=edge*c.a*pow(1.-t,1.25)*smoothstep(0.,.06,t);
+          float ball=sqrt(max(0.,1.-r*r));
+          float lit=.42+.42*q.y*ball-.18*q.x*ball+(n-.42)*1.9;
+          gl_FragColor=vec4(c.rgb*max(lit,.3)*al,al);
         }else{
           float al=(1.-smoothstep(.1,1.,r))*c.a*(1.-t);
           gl_FragColor=vec4(c.rgb*al,al*.1);
@@ -257,23 +271,25 @@ export function createEffects(scene, theme) {
       shake = Math.min(1, shake + 1.15 / (1 + d * 0.2));
     }
     emit(2, x, y + 0.2, z, { from: 1.5, to: 5.4, life: 0.13, r: 1, g: 0.8, b: 0.5, a: reduced ? 0.25 : 1 });
-    for (let i = 0; i < 13 * k; i++) {
+    // The fireball rolls outward and up while its skin cools.
+    for (let i = 0; i < 20 * k; i++) {
       const t = i * 2.4,
-        v = rand(1.4, 5.4);
-      emit(0, x + Math.cos(t) * 0.12, y + 0.16, z + Math.sin(t) * 0.12, {
-        vx: Math.cos(t) * v, vy: rand(0.6, 4.2), vz: Math.sin(t) * v,
-        from: rand(0.35, 0.7), to: rand(1.3, 2.3), life: rand(0.32, 0.62), drag: 4.2,
+        v = rand(1.2, 6.4),
+        late = i % 3 === 0;
+      emit(0, x + Math.cos(t) * 0.2, y + rand(0.2, 0.7), z + Math.sin(t) * 0.2, {
+        vx: Math.cos(t) * v, vy: rand(0.8, late ? 6.5 : 3.6), vz: Math.sin(t) * v,
+        from: rand(0.7, 1.2), to: rand(2, 3.5), life: late ? rand(0.6, 0.95) : rand(0.34, 0.66), drag: 4, lift: 1.4,
       });
     }
-    // A dark column climbs out of the flash and drifts for several seconds.
-    for (let i = 0; i < 15 * k; i++) {
+    // Brown-grey smoke climbs out of the flash and thins over six seconds.
+    for (let i = 0; i < 17 * k; i++) {
       const t = i * 2.4,
-        v = rand(0.4, 2.6),
-        soot = rand(0.13, 0.3);
-      emit(1, x + Math.cos(t) * 0.3, y + rand(0.2, 0.7), z + Math.sin(t) * 0.3, {
-        vx: Math.cos(t) * v, vy: rand(0.8, 3.1), vz: Math.sin(t) * v,
-        from: rand(0.5, 0.9), to: rand(1.9, 3.5), life: rand(1.7, 3.9), drag: 2.1, lift: 0.34,
-        r: soot, g: soot * 0.97, b: soot * 0.94, a: 0.82,
+        v = rand(0.4, 2.9),
+        soot = rand(0.55, 1.15);
+      emit(1, x + Math.cos(t) * 0.4, y + rand(0.3, 1), z + Math.sin(t) * 0.4, {
+        vx: Math.cos(t) * v, vy: rand(0.9, 4.4), vz: Math.sin(t) * v,
+        from: rand(0.6, 1.1), to: rand(2.6, 5), life: rand(2.6, 6), drag: 1.9, lift: 0.42,
+        r: soot, g: soot * 0.95, b: soot * 0.89, a: 0.56,
       });
     }
     // Ground dust races outward under the blast.
@@ -283,12 +299,12 @@ export function createEffects(scene, theme) {
           v = rand(5, 9.5);
         emit(1, x + Math.cos(t) * 0.4, y + 0.1, z + Math.sin(t) * 0.4, {
           vx: Math.cos(t) * v, vy: rand(0.1, 0.7), vz: Math.sin(t) * v,
-          from: 0.4, to: rand(1.4, 2.3), life: rand(0.7, 1.5), drag: 4.6,
-          r: dusty[0], g: dusty[1], b: dusty[2], a: 0.5,
+          from: 0.5, to: rand(1.9, 3.3), life: rand(1.1, 2.6), drag: 3.9,
+          r: dusty[0] * 1.15, g: dusty[1] * 1.15, b: dusty[2] * 1.15, a: 0.42,
         });
       }
     for (let i = 0; i < 24 * k; i++)
-      chunk(x, y + 0.12, z, 9.5, 0.042, i % 4 ? (snow ? 0xd8dfe8 : 0x575048) : 0x1e1b18);
+      chunk(x, y + 0.12, z, 9.5, 0.03, i % 4 ? (snow ? 0xd8dfe8 : 0x575048) : 0x1e1b18);
     for (let i = 0; i < 20 * k; i++) {
       const t = rand(0, 6.283),
         v = rand(6, 16);
@@ -298,7 +314,7 @@ export function createEffects(scene, theme) {
       });
     }
     const floor = sightDistance(x, y + 0.15, z, 0, -1, 0, layout, 1.6);
-    if (floor < 1.6) stamp(scorch, x, y + 0.15 - floor, z, 0, 1, 0, rand(2.5, 3.3), 1, 0);
+    if (floor < 1.6) stamp(scorch, x, y + 0.15 - floor, z, 0, 1, 0, rand(3.4, 4.6), 1, 0);
     const side = facing(x, y, z, layout);
     if (side && !side[1]) stamp(scorch, x - side[0] * 0.05, y, z - side[2] * 0.05, ...side, rand(1.4, 2), 1, 0);
   }
@@ -371,7 +387,7 @@ export function createEffects(scene, theme) {
   }
   let owe = 0;
   function step(dt, t, view, reduced) {
-    owe += dt * (reduced ? 12 : 34);
+    owe += dt * (reduced ? 24 : 80);
     while (owe > 1) {
       owe--;
       for (const f of fires) {
@@ -379,13 +395,12 @@ export function createEffects(scene, theme) {
           r = Math.sqrt(Math.random()) * f.radius * 0.9,
           x = f.x + Math.cos(a1) * r,
           z = f.z + Math.sin(a1) * r;
-        emit(0, x, f.y + 0.12, z, {
-          vx: rand(-0.2, 0.2), vy: rand(1, 2.3), vz: rand(-0.2, 0.2), from: rand(0.45, 0.75), to: rand(0.2, 0.4),
-          life: rand(0.3, 0.62), drag: 0.7, lift: 1.2, a: 0.95,
-        });
-        if (Math.random() < 0.13)
-          emit(1, x, f.y + 1, z, { vy: rand(0.9, 1.5), from: 0.4, to: 1.5, life: 1.6, drag: 0.4, r: 0.12, g: 0.115, b: 0.11, a: 0.42 });
-        if (Math.random() < 0.16)
+        if (Math.random() < 0.12) emit(2, x, f.y + 0.25, z, { from: 1.3, to: 1.9, life: 0.4, r: 0.5, g: 0.15, b: 0.03, a: 0.32 });
+        const tall = (1 - r / (f.radius * 1.35)) * rand(0.8, 1.9);
+        emit(3, x, f.y + 0.04, z, { vy: rand(0.1, 0.5), from: tall, to: tall * 1.15, life: rand(0.35, 0.8), drag: 0.7, a: 0.9 });
+        if (Math.random() < 0.06)
+          emit(1, x, f.y + 1, z, { vy: rand(0.9, 1.5), from: 0.4, to: 1.5, life: 2.4, drag: 0.4, r: 0.6, g: 0.57, b: 0.54, a: 0.26 });
+        if (Math.random() < 0.09)
           emit(2, x, f.y + 0.3, z, { vx: rand(-0.6, 0.6), vy: rand(1.4, 3), vz: rand(-0.6, 0.6), from: 0.04, to: 0.02, life: 1, drag: 0.5, r: 1, g: 0.5, b: 0.14 });
       }
     }

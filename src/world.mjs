@@ -183,6 +183,8 @@ export class World {
       this.good = 0;
       this.slow++;
       if (fps < 38 || this.slow >= 2) this.mirror = false;
+      // A phone that stays slow at the lowest scale loses the finishing pass.
+      if (this.scale <= 0.73 && this.slow >= 5) this.plain = true;
       this.scale = Math.max(0.72, this.scale * (fps < 20 ? 0.65 : fps < 35 ? 0.79 : 0.92));
     } else if (fps >= 57) {
       this.slow = 0;
@@ -747,7 +749,7 @@ export class World {
     this.reflection();
     this.scene.userData.plants?.(cam.position, false);
     // Low quality draws straight to the screen. Everything else is finished.
-    const finished = this.quality !== 'low';
+    const finished = this.quality !== 'low' && !(this.plain && this.quality === 'auto');
     if (finished) this.finish.begin();
     renderer.render(this.scene, cam);
     if (me.hp > 0) {
