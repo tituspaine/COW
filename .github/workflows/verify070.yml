@@ -1,0 +1,61 @@
+name: COW 0.7 live verification
+on:
+  push:
+    branches: ['checks/cow-070']
+permissions: {}
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Asset verification
+        run: |
+          node <<'JS'
+          const base='https://cow-mobile.tituspainework.workers.dev';
+          const expected={"/Barlow.woff2":{"hash":"70211429a610b742449adb3920fe80f0","size":22408},"/alpine-sky.webp":{"hash":"0cfecbe7e62a4a026bc62464062f00e8","size":298142},"/app.js":{"hash":"dbf11e6f96539b425518a526df6a159e","size":893819},"/armory.css":{"hash":"1462c1a06cfbcef00eb367280c5ec3a8","size":9097},"/asphalt_02.webp":{"hash":"24602e3fc8e78f0222b7cb02264ed89a","size":194958},"/chat.css":{"hash":"b2e659b780bb650225afbef595151a20","size":3428},"/cobblestone_pavement.webp":{"hash":"d61212dfcc37d3e21debfb1f07f27040","size":82036},"/concrete_debris.webp":{"hash":"91ea58e82029364533fcd5b28fac9639","size":87506},"/concrete_road_barrier_02.webp":{"hash":"4d5f5c700c350016c1803aec1916c06f","size":48486},"/concrete_slab_wall_02.webp":{"hash":"40f1e634df49c2ceadff4c5eee11facc","size":38982},"/concrete_wall_007.webp":{"hash":"b20e22b1ee711ed14958335111d8d444","size":48344},"/crossing-sky.webp":{"hash":"a41438194af0039b02f7bac2fef61272","size":53138},"/crosswind.mp3":{"hash":"680f2464a868aba09d6bb4779ac43f1e","size":370772},"/facades.webp":{"hash":"737e16aec702501a43a0e2c4cb9603ea","size":203138},"/field.webp":{"hash":"757cec7f17bfe78df951af1abdc68070","size":420846},"/fittings.webp":{"hash":"d5804d99bb5f4554e44c3a9737703d35","size":414416},"/foley.mp3":{"hash":"84d73c2196391532e36bc5760bae3b44","size":193140},"/front.webp":{"hash":"7f10f9156405313372db8c350f3bd200","size":232424},"/harbor-sky.webp":{"hash":"2580bd67d6e527d464e7cd03190c7a0b","size":43812},"/icon.svg":{"hash":"e681bc65ffa25119412ea995f0d184bf","size":344},"/index.html":{"hash":"5d0af21142c8f7eab1c0d075982c0c30","size":19242},"/interior.webp":{"hash":"9cfd76861aea7e5dc6050c19d8558902","size":494294},"/manifest.webmanifest":{"hash":"bf39db658839ccef8488b3b5786afbff","size":304},"/market.webp":{"hash":"53c43de44eb1c6cde570feb6c5412f33","size":458722},"/metal_trash_can.webp":{"hash":"a102ea4ed9d1971ea1cfbcf67af37638","size":24458},"/offline.js":{"hash":"15b55028cfbb50f614046fccca2dbf4f","size":52094},"/painted_metal_shutter.webp":{"hash":"f8b3bb62f53fb0c6d3fd404e73bc5fa6","size":38066},"/pair.js":{"hash":"852cee4416ab91c2fceda00ad1e10691","size":26561},"/plywood.webp":{"hash":"3855090e1445cd107d0d98ec61477a0d","size":106292},"/quay.webp":{"hash":"6c7c9f850ac81f866f3ca731a20cdbcc","size":591812},"/radio-capture.js":{"hash":"9dbf055b328e8e1033199fe87cd2b104","size":1869},"/rankings.css":{"hash":"a849b3d1f758cf3b28c282f808936317","size":3297},"/relay.js":{"hash":"c21fc8ad1fa8c18b836aaae37c3e5f77","size":7756},"/reports.mp3":{"hash":"2a3f6767d80cd1e5164768502b9a32f4","size":182900},"/rooms.webp":{"hash":"13bb1693571354040d268f341bc74194","size":504608},"/rusty_painted_metal.webp":{"hash":"84055442832c3632d03e9d7aeba2c20a","size":21336},"/snow_02.webp":{"hash":"9648fa76bdfb74a9deb963348ccd86bb","size":34394},"/snow_04.webp":{"hash":"09df1e409a95ed8f3f2b3b5363abfd9c","size":131412},"/strides.mp3":{"hash":"e6cc410cd901f348a72bf3960bf5a601","size":135692},"/style.css":{"hash":"bd0ec5a86a609cf9b4b2adbee71f759e","size":43722},"/sw.js":{"hash":"8e6ee4f1dbad7eea878479c5131eae2c","size":1978},"/tide.mp3":{"hash":"38fca408907e295ba3a99a04e09fb0ab","size":264925},"/trashbag.webp":{"hash":"27c7da512b6f5f7f6674f5486b7e3be8","size":13288},"/voice-check.html":{"hash":"4dbd5e46130500e0347631853dcae31e","size":1353},"/voice-pair.html":{"hash":"3eda6ba1124fd609af6a3f174e6a1326","size":2969}};
+          const crypto=require('crypto');
+          async function check(name){
+            const path=name==='/index.html'?'/':name.startsWith('/voice-')?name.replace('.html',''):name;
+            let result=await fetch(base+path);
+            const b=Buffer.from(await result.arrayBuffer());
+            const hash=crypto.createHash('sha256').update(b.toString('base64')+name.split('.').at(-1)).digest('hex').slice(0,32);
+            if(!result.ok||hash!==expected[name].hash)throw Error('Mismatch '+name+' '+result.status);
+          }
+          (async()=>{
+           const files=Object.keys(expected);
+           for(let i=0;i<files.length;i+=4)await Promise.all(files.slice(i,i+4).map(check));
+           let h=await (await fetch(base+'/api/health')).json();
+           console.log('RELEASE CHECK',h.version,files.length,'matched',h.voice);
+           if(h.version!=='0.7.0')throw Error('Wrong Worker version');
+          })().catch(e=>{console.error(e);process.exitCode=1})
+          JS
+      - name: Independent network audio and forced TURN check
+        if: always()
+        run: |
+          git clone --quiet --branch main --depth 1 https://github.com/tituspaine/COW.git source
+          test "$(git -C source rev-parse HEAD)" = d5a4683d2e1283a7c8c12133d8ec3e92884d0fc6
+          npm install --ignore-scripts --no-audit --no-fund playwright@1.51.1
+          export CHROMIUM_PATH="$(which google-chrome)"
+          cat > pair.cjs <<'JS'
+          const {chromium}=require('playwright');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:['--disable-background-timer-throttling','--no-sandbox']});
+            try {
+              const p=await browser.newPage();
+              const code='Q'+process.argv[2].slice(0,9).toUpperCase();
+              await p.goto('https://cow-mobile.tituspainework.workers.dev/voice-pair?pair='+code);
+              await p.click('#start');
+              await p.getByText('Audio received',{exact:false}).waitFor({timeout:75000});
+              await p.getByText('Different network providers detected',{exact:false}).waitFor({timeout:12000});
+              await p.waitForTimeout(6500);
+              const result=await p.locator('.readout').innerText();
+              console.log('Pair result:',result.replace(/\s+/g,' '));
+              if(!result.includes('Audio received'))throw Error('audio stopped');
+              await p.click('#start');
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1})
+          JS
+          PAIR=0
+          node pair.cjs "$GITHUB_SHA" || PAIR=1
+          node source/scripts/voice-smoke.mjs https://cow-mobile.tituspainework.workers.dev --district --relay
+          exit "$PAIR"
