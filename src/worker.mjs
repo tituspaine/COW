@@ -927,6 +927,15 @@ export class MatchRoom extends DurableObject {
       players.some((p, i) => p.id !== previous.players[i].id);
     if (changed) this.columns = Object.keys(players[0] || {});
     const columns = this.columns;
+    // Match-wide values change far less often than players. Send only new ones.
+    const shared = {},
+      changes = {};
+    for (const key in state) {
+      if (key === 'players' || key === 'type' || key === 'tick') continue;
+      shared[key] = JSON.stringify(state[key]);
+      if (key === 'events' ? state.events.length : shared[key] !== this.shared?.[key]) changes[key] = state[key];
+    }
+    this.shared = shared;
     let full, packed, legacy;
     for (const peer of this.connections.values()) {
       if (!peer.joined || peer.server.bufferedAmount > 65536) continue;
@@ -953,7 +962,7 @@ export class MatchRoom extends DurableObject {
             }
             if (row.length > 3) rows.push(row);
           }
-          packed = JSON.stringify({ ...state, type: 'patch', players: undefined, base: previous.tick, rows });
+          packed = JSON.stringify({ ...changes, type: 'patch', tick: state.tick, base: previous.tick, rows });
         }
         this.send(peer, packed);
       }

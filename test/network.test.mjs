@@ -66,7 +66,7 @@ async function join(room, resume, map = 'harbor', rule = 'control', pairCheck = 
         c.patchBytes = e.data.length;
         c.patches = (c.patches || 0) + 1;
       } else c.fullBytes = e.data.length;
-      c.state = { ...m, type: 'state', players: c.previous.players };
+      c.state = { ...c.previous.match, players: c.previous.players };
     }
     if (m.type === 'welcome') c.welcome = m;
     if (m.type === 'full') c.full = true;

@@ -17,7 +17,10 @@ export function rankToken() {
 }
 
 export function unpackPlayers(packet, previous) {
-  if (packet.type === 'state') return { tick: packet.tick, columns: packet.columns, players: packet.players };
+  if (packet.type === 'state') {
+    const { players, columns, ...match } = packet;
+    return { tick: packet.tick, columns, players, match };
+  }
   if (packet.base !== previous?.tick || !previous?.columns) return null;
   const players = previous.players.slice();
   const columns = previous.columns;
@@ -27,7 +30,10 @@ export function unpackPlayers(packet, previous) {
     for (let j = 0; j < columns.length; j++)
       if (row[j < 32 ? 1 : 2] & (1 << j % 32)) p[columns[j]] = row[i++];
   }
-  return { tick: packet.tick, columns, players };
+  const { rows, base, ...changes } = packet;
+  // Events belong to one packet. Everything else holds until it changes.
+  const match = { ...previous.match, events: [], ...changes, type: 'state' };
+  return { tick: packet.tick, columns, players, match };
 }
 
 // One transport per mounted game. Tokens never leave this closure except to
@@ -180,11 +186,7 @@ export function createTransport({
           send({ type: 'sync' });
           return;
         }
-        m.type = 'state';
-        m.players = previous.players;
-        delete m.rows;
-        delete m.columns;
-        delete m.base;
+        m = { ...previous.match, players: previous.players };
         failures = 0;
         lastPacket = performance.now();
         voice.update(m.players);

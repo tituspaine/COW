@@ -2321,6 +2321,18 @@ export function applyInput(m, p, v) {
   return true;
 }
 const round3 = (v) => Math.round(v * 1000) / 1000;
+const round2 = (v) => Math.round(v * 100) / 100;
+// Effects need centimetres, not the 17 digits a raw number prints.
+const lean = (e) => {
+  const out = {};
+  for (const k in e) {
+    const v = e[k];
+    if (v === undefined || (v === null && k !== 'hit')) continue;
+    out[k] =
+      typeof v !== 'number' || Number.isInteger(v) ? v : k === 'yaw' || k === 'pitch' ? round3(v) : round2(v);
+  }
+  return out;
+};
 export function snapshot(m) {
   return {
     type: 'state',
@@ -2370,16 +2382,16 @@ export function snapshot(m) {
     rule: m.rule,
     round: m.round,
     finished: round3(m.finished),
-    events: m.events,
+    events: m.events.map(lean),
     players: Array.from(m.players.values(), (p) => ({
       id: p.id,
       name: p.name,
       x: round3(p.x),
       z: round3(p.z),
       y: round3(p.y),
-      vx: round3(p.vx),
-      vz: round3(p.vz),
-      vy: round3(p.vy),
+      vx: round2(p.vx),
+      vz: round2(p.vz),
+      vy: round2(p.vy),
       yaw: round3(p.yaw),
       pitch: round3(p.pitch),
       hp: Math.ceil(p.hp),
@@ -2417,7 +2429,6 @@ export function snapshot(m) {
       slide: round3(p.slide),
       slideLock: round3(p.slideLock),
       life: p.life,
-      recoil: round3(p.recoil),
       firing: round3(p.firing),
       disconnected: !!p.disconnected,
     })),
