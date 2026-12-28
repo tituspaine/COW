@@ -13,6 +13,7 @@ function release(root) {
       const u = o.material.uniforms;
       for (const k of ['lightmap', 'albedo'])
         if (u?.[k]?.value && !u[k].value.userData.keep) u[k].value.dispose();
+      if (o.material.userData.disposableTexture) o.material.map?.dispose();
       o.material.dispose();
     }
   });
@@ -82,7 +83,7 @@ export class World {
       this.good = 0;
       this.slow++;
       if (fps < 38 || this.slow >= 2) this.mirror = false;
-      this.scale = Math.max(0.59, this.scale * (fps < 20 ? 0.65 : fps < 35 ? 0.79 : 0.92));
+      this.scale = Math.max(0.72, this.scale * (fps < 20 ? 0.65 : fps < 35 ? 0.79 : 0.92));
     } else if (fps >= 57) {
       this.slow = 0;
       if (++this.good >= 4) {
@@ -188,7 +189,7 @@ export class World {
       release(this.zone);
       this.zone = null;
     }
-    if (rule === 'control') {
+    if (rule === 'control' || rule === 'crossing') {
       this.zone = new T.Mesh(
         new T.RingGeometry(5.31, 5.5, 80),
         new T.MeshBasicMaterial({
@@ -205,6 +206,11 @@ export class World {
     }
   }
   zoneState(zone) {
+    if (this.zone && zone && this.mapName === 'crossing') {
+      this.floor.userData.crossing.sync(zone);
+      this.zone.position.set(zone.x, 0.039, zone.z);
+      this.zone.scale.setScalar(zone.radius / 5.5);
+    }
     if (this.zone && zone)
       this.zone.material.color.setHex(
         zone.contested ? 0xf3cc63 : zone.owner === 0 ? 0x54c3ff : zone.owner === 1 ? 0xff7245 : 0xf3cc63,
@@ -310,11 +316,11 @@ export class World {
   }
   reflection() {
     const u = this.floor.material.uniforms;
-    if (!this.mirror || this.mapName !== 'harbor') {
+    if (!this.mirror || this.mapName === 'meridian') {
       u.mirrorPower.value = 0;
       return;
     }
-    if (u.mirrorPower.value && this.frame % (this.quality === 'high' ? 2 : 4)) return;
+    if (u.mirrorPower.value && this.frame % (this.quality === 'high' ? 2 : 3)) return;
     const c = this.camera,
       r = this.reflectCam;
     r.position.copy(c.position);
@@ -380,6 +386,10 @@ export class World {
     this.flash = Math.max(0, this.flash - dt);
     this.weather.material.uniforms.time.value = t % 32768;
     this.weather.visible = !reduced;
+    if (this.mapName === 'crossing') {
+      this.floor.userData.crossing.frame(t, dt, reduced);
+      this.weather.visible &&= Math.abs(me.x) > 10.4 || Math.abs(me.z) > 9.5;
+    }
     this.stepEffects(dt);
     for (const p of players) {
       if (p.id === me.id) continue;

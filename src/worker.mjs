@@ -39,7 +39,8 @@ export default {
       const room = u.searchParams.get('room') || 'PUBLIC',
         map = u.searchParams.get('map') || 'harbor',
         rule = u.searchParams.get('rule') || 'engagement';
-      if (!/^[A-Z0-9]{4,10}$/.test(room) || !validKey(MAPS, map) || !['engagement', 'control'].includes(rule))
+      const compatible = map === 'crossing' ? rule === 'crossing' : ['engagement', 'control'].includes(rule);
+      if (!/^[A-Z0-9]{4,10}$/.test(room) || !validKey(MAPS, map) || !compatible)
         return json({ error: 'Invalid room' }, 400);
       if (env.JOIN_LIMIT) {
         const check = await env.JOIN_LIMIT.limit({ key: r.headers.get('CF-Connecting-IP') || 'unknown' });
@@ -123,6 +124,7 @@ export class MatchRoom extends DurableObject {
         radio: false,
         radioTokens: 8,
         radioStamp: now,
+        radioSequence: -1,
         last: now,
         started: now,
         probeAt: 0,
@@ -183,15 +185,33 @@ export class MatchRoom extends DurableObject {
       !/^[A-Za-z0-9+/]+$/.test(x.data)
     )
       return;
+    // Sequence + monotonic capture time allow a receiver to discard stale
+    // packets even on a slow, ordered socket. Older clients omit both.
+    const timed = x.seq !== undefined || x.at !== undefined;
+    if (timed) {
+      if (
+        !Number.isSafeInteger(x.seq) ||
+        x.seq <= peer.radioSequence ||
+        !Number.isSafeInteger(x.at) ||
+        x.at < 0
+      )
+        return;
+      peer.radioSequence = x.seq;
+    }
     let packet;
     for (const id of new Set(x.to)) {
       if (typeof id !== 'string' || id.length !== 36 || id === peer.id) continue;
       const target = this.connections.get(id);
-      if (!target?.joined || !target.radio) continue;
+      if (!target?.joined || !target.radio || target.server.bufferedAmount > 16384) continue;
       const other = this.match.players.get(id);
       if (!other?.voice || other.bot || other.disconnected) continue;
       if (this.match.voiceScope !== 'room' && sender.team !== other.team) continue;
-      packet ??= JSON.stringify({ type: 'radio', from: peer.id, data: x.data });
+      packet ??= JSON.stringify({
+        type: 'radio',
+        from: peer.id,
+        data: x.data,
+        ...(timed ? { seq: x.seq, at: x.at } : {}),
+      });
       this.send(target, packet);
     }
   }
@@ -384,6 +404,7 @@ export class MatchRoom extends DurableObject {
       return;
     }
     if (x.type === 'voice') {
+      if (!peer.radio) peer.radioSequence = -1;
       peer.radio = x.enabled === true && x.radio === true;
       if (x.enabled === true) {
         if (!p.voice) peer.lastIce = 0;

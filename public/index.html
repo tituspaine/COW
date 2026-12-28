@@ -27,8 +27,8 @@
         <div class="kicker">18+ &nbsp; / &nbsp; Content warning</div>
         <h1>Before you play</h1>
         <p>
-          Fictional military combat with gunfire, blood effects, loud sounds and flashes. Voice chat is optional
-          and unmoderated.
+          Fictional military combat with gunfire, blood effects, loud sounds and flashes. Voice chat is
+          optional and unmoderated.
         </p>
         <label class="check"><input id="age" type="checkbox" /> I confirm I am 18 or older</label>
         <button id="accept" disabled class="primary">Enter game <b>››</b></button>
@@ -58,6 +58,7 @@
           <div class="row">
             <label for="arena">Map</label
             ><select id="arena">
+              <option value="crossing">Last Crossing</option>
               <option value="harbor">Harbor Nine</option>
               <option value="meridian">White Meridian</option>
             </select>
@@ -65,6 +66,7 @@
           <div class="row">
             <label for="rules">Mode</label
             ><select id="rules">
+              <option value="crossing">Moving front</option>
               <option value="engagement">Team engagement</option>
               <option value="control">Sector control</option>
             </select>
@@ -101,11 +103,11 @@
       </main>
       <div class="launch">
         <div id="menuStatus" role="status"></div>
-        <div id="rulesDetail">First team to 30 eliminations</div>
+        <div id="rulesDetail">Hold three objectives in sequence</div>
         <button id="play" class="primary">Deploy <b>››</b></button>
         <div id="squad"></div>
       </div>
-      <div class="tiny" id="build">0.2.2</div>
+      <div class="tiny" id="build">0.3.0</div>
     </section>
     <div id="deployScreen" class="hidden">
       <div>
@@ -124,7 +126,12 @@
         <div id="net">OFFLINE</div>
         <div id="perf">-- FPS</div>
       </div>
-      <div id="zoneStatus"></div>
+      <div id="objective">
+        <span id="direction" aria-hidden="true"></span><span id="range"></span><span id="zoneStatus"></span>
+      </div>
+      <div id="firstMove" class="hidden">
+        Left thumb moves · Swipe right side to look · Drag Fire to track
+      </div>
       <canvas id="minimap" width="200" height="200" aria-label="Tactical map"></canvas>
       <div id="tags"></div>
       <div id="feed"></div>
@@ -193,18 +200,26 @@
         <label class="check"><input id="gyro" type="checkbox" /> Invert vertical aiming</label>
         <label class="check"><input id="stats" type="checkbox" /> Show frame rate</label>
         <p>
-          Move with your left thumb. Push forward to sprint, then tap Low to slide. Drag anywhere on the right
-          to aim, or hold Fire and drag. Tap ADS to use the sights.
+          Move with your left thumb. Push forward to sprint, then tap Low to slide. Jump to stand back up.
+          Drag anywhere on the right to aim, or hold Fire and drag. Tap ADS to use the sights.
         </p>
         <p>
-          Keyboard and mouse · WASD to move, Shift to sprint, C to crouch or slide, Space to jump, R to reload,
-          right click to aim, Tab for scores, Esc for the menu.
+          Last Crossing moves from backup power to the ticket hall to ferry boarding. Hold each marked zone
+          uncontested. The final zone earns double points. Shoot the metal shutters to open shortcuts.
+        </p>
+        <p>
+          Keyboard and mouse · WASD to move, Shift to sprint, C to crouch or slide, Space to jump, R to
+          reload, right click to aim, Tab for scores, Esc for the menu.
         </p>
         <p>
           Mic is off by default. Public rooms use team voice. In code rooms everyone on voice can hear you.
-          Direct voice may share your IP. If WebRTC fails, Radio sends audio through the game server over TLS. The game does not record it.
+          Use Score to mute individual players. Direct voice may share your IP. If WebRTC fails, Radio sends
+          audio through the game server over TLS. The game does not record it.
         </p>
-        <a id="checkVoice" href="/voice-check" style="display: inline-block; color: var(--lime); padding: 6px 0"
+        <a
+          id="checkVoice"
+          href="/voice-check"
+          style="display: inline-block; color: var(--lime); padding: 6px 0"
           >Check voice network without a microphone</a
         >
         <button id="closeSettings" class="primary">Done</button>

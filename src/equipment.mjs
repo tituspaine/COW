@@ -197,7 +197,12 @@ function surface() {
   map.anisotropy = 2;
   gunMaterial = shared(
     new T.ShaderMaterial({
-      uniforms: { grit: { value: map } },
+      uniforms: {
+        grit: { value: map },
+        glow: { value: 0 },
+        dusk: { value: 0 },
+        heading: { value: new T.Vector3() },
+      },
       vertexShader: `
   attribute vec3 color;
   attribute float finish;
@@ -211,7 +216,7 @@ function surface() {
     gl_Position=projectionMatrix*p;
   }`,
       fragmentShader: `
-  uniform sampler2D grit;
+  uniform sampler2D grit; uniform float glow,dusk;uniform vec3 heading;
   varying vec3 albedo,N,V;
   varying vec2 uv0;
   varying float gloss;
@@ -225,7 +230,7 @@ function surface() {
     float wear=max(0.,g.g-.2)*metal+max(0.,d.g-.25)*metal*.22;
     n=normalize(n+vec3(g.r,d.r,g.b)*.044-.022);
     vec3 r=reflect(-v,n);
-    vec3 key=normalize(vec3(-.51,.76,-.32));
+    vec3 key=normalize(heading);
     float diffuse=.22+.62*max(n.y,0.)+.58*max(dot(n,key),0.);
     float rim=pow(1.-clamp(dot(n,v),0.,1.),4.);
     float streak=smoothstep(.82,1.,dot(r,key));
@@ -236,6 +241,8 @@ function surface() {
     vec3 result=base*(diffuse+grain)*vec3(.98,1.,1.02);
     result+=vec3(.75,.875,1.)*((.009+.045*metal)*sky+rim*(.04+metal*.15)+(.012+metal*.17)*band);
     result+=vec3(1.,.86,.63)*((.02+metal*.31)*streak+wear*.28);
+    result*=mix(vec3(1.),vec3(.66,.78,.87),dusk);
+    result+=vec3(1.,.47,.12)*glow*(.045+.36*max(0.,-n.z)+.04*metal);
     gl_FragColor=vec4(max(result,vec3(.002)),1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -635,7 +642,18 @@ function createRig(id) {
   });
   flash.material.blending = T.AdditiveBlending;
   flash.visible = false;
-  return { id, root, sight, magazine, hand, handle, flash, rest: hand.position.z };
+  const casing = new Batch();
+  casing.axis(0xab7631, 0, 0, 0, 0.006, 0.036, 10);
+  casing.axis(0xd3b279, 0, 0, 0.017, 0.007, 0.003, 10);
+  casing.axis(0x392915, 0, 0, -0.018, 0.004, 0.001, 10);
+  const shells = [casing.mesh(root)];
+  for (let j = 0; j < 2; j++) {
+    const shell = shells[0].clone();
+    shells.push(shell);
+    root.add(shell);
+  }
+  for (const shell of shells) shell.visible = false;
+  return { id, root, sight, magazine, hand, handle, flash, shells, rest: hand.position.z };
 }
 function buildWeapon(id) {
   if (this.weaponRig) this.weaponScene.remove(this.weaponRig);
@@ -646,6 +664,7 @@ function buildWeapon(id) {
   this.weaponRig = rig.root;
   this.weaponScene.add(rig.root);
   this.muzzleMesh = rig.flash;
+  for (const shell of rig.shells) shell.visible = false;
   this.motion = {
     sprint: 0,
     cycle: 0,
@@ -658,6 +677,11 @@ function buildWeapon(id) {
     turn: 0,
     nod: 0,
     loaded: 0,
+    shellIndex: 0,
+    wasFlash: false,
+    torsion: 0,
+    twist: 0,
+    lift: 0,
     lastHP: 100,
     flinch: 0,
     slide: 0,
@@ -679,7 +703,39 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
   const input = !!i.sprint && movement > 0.25 && !i.aim && !i.fire && !me.crouch && !me.reloading;
   m.sprint = damper(m.sprint, input ? 1 : 0, 12, dt);
   m.move = damper(m.move, movement, 12, dt);
-  m.cycle += dt * (8.6 + 4.3 * m.sprint) * (me.crouch ? 0.74 : 1);
+  m.cycle += dt * PI * clamp(Math.hypot(me.vx ?? 0, me.vz ?? 0) / 1.46, 1.4, 3.52);
+  const spark = this.flash > 0 && !reduced;
+  if (spark && !m.wasFlash) {
+    const shell = this.gear.shells[m.shellIndex++ % 3];
+    shell.visible = true;
+    shell.userData.age = 0;
+    shell.userData.rise = 1.23 + Math.random() * 0.37;
+    m.torsion += (Math.random() - 0.5) * (id === 'TERN' ? 2.3 : 1.22);
+  }
+  m.wasFlash = spark;
+  m.torsion *= Math.exp(-dt * 19);
+  m.twist = (m.twist + dt * m.torsion) * Math.exp(-dt * 12);
+  m.lift = damper(m.lift, me.crouch ? 1 : 0, 14, dt);
+  const uniforms = gunMaterial.uniforms;
+  uniforms.heading.value.set(
+    -0.58 * cos(i.yaw) + 0.42 * sin(i.yaw),
+    0.75,
+    -0.58 * sin(i.yaw) - 0.42 * cos(i.yaw),
+  );
+  uniforms.dusk.value = this.mapName === 'crossing' ? 1 : 0;
+  uniforms.glow.value = spark ? clamp(this.flash * 15, 0, 0.59) : 0;
+  for (const shell of this.gear.shells) {
+    if (!shell.visible) continue;
+    const age = shell.userData.age;
+    shell.userData.age += dt;
+    shell.position.set(
+      0.06 + 2.15 * age,
+      0.019 + shell.userData.rise * age - 4.905 * age * age,
+      -0.177 + 0.39 * age,
+    );
+    shell.rotation.set(age * 51, age * 27, 0.28 + age * 19);
+    shell.visible = age < 0.32 && !reduced;
+  }
   m.slide = damper(m.slide, me.slide > 0 ? 1 : 0, 13, dt);
   const turn = m.draw > 0.85 ? 0 : angle(i.yaw - m.yaw) / max(dt, 0.01),
     nod = m.draw > 0.85 ? 0 : angle(i.pitch - m.pitch) / max(dt, 0.01);
@@ -706,7 +762,7 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
     offset = clamp(this.weaponCamera.aspect / 1.5, 0.49, 1);
   root.position.set(
     0.2 * hip * offset + dx + m.turn * 0.006 * sway + run * 0.034 - swap * 0.035,
-    -0.201 * hip -
+    (-0.201 + 0.011 * m.lift) * hip -
       sight.y * ads +
       dy +
       (0.0028 * sin(t * 2.55) - m.nod * 0.006) * sway -
@@ -729,6 +785,7 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
       0.012 * (me.vy || 0) * sway,
     0.158 * hip * offset + dx * 0.5 + run * 0.43 + swap * 0.4 - m.turn * 0.013 * sway,
     -0.072 * hip +
+      m.twist * response +
       dx * 1.28 +
       0.18 * run -
       0.42 * swap +
@@ -813,6 +870,14 @@ const bind = [
   [0, 0.105, 0.94, 0],
   [7, 0.105, 0.516, 0],
   [8, 0.105, 0.092, 0],
+  // Torso-relative shoulders, elbows, wrists. The mag follows the weapon.
+  [1, -0.236, 1.422, -0.012],
+  [10, -0.177, 1.269, -0.277],
+  [11, 0.044, 1.362, -0.555],
+  [1, 0.236, 1.422, -0.012],
+  [13, 0.309, 1.217, -0.126],
+  [14, 0.096, 1.334, -0.305],
+  [3, 0.106, 1.382, -0.418],
 ];
 function figure(team, id, distant = false) {
   const key = [team, id, distant].join('.');
@@ -889,21 +954,38 @@ function figure(team, id, distant = false) {
     const shoulder = [s * 0.236, 1.422, -0.012],
       elbow = s === 1 ? [0.309, 1.217, -0.126] : [-0.177, 1.269, -0.277],
       hand = s === 1 ? [0.096, 1.334, -0.305] : [0.044, 1.362, -0.555];
+    b.slot = s < 0 ? 10 : 13;
     b.orb(cloth, ...shoulder, 0.105, 0.114, 0.114);
     b.tube(cloth, shoulder, elbow, 0.098, 0.072, 9);
     const at = (t) => shoulder.map((n, k) => n + (elbow[k] - n) * t);
     b.tube(pad, at(0.16), at(0.54), 0.105, 0.098, 9);
     b.tube(band, at(0.25), at(0.46), 0.106, 0.101, 9);
+    b.slot++;
     b.orb(pad, ...elbow, 0.082, 0.081, 0.082);
     b.tube(canvas, elbow, hand, 0.079, 0.047, 9);
     const at2 = (t) => elbow.map((n, k) => n + (hand[k] - n) * t);
     b.tube(pad, at2(0.41), at2(0.52), 0.071, 0.064, 8);
     b.tube(black, at2(0.78), at2(0.94), 0.058, 0.052, 8);
+    b.slot++;
     b.orb(charcoal, ...hand, 0.061, 0.065, 0.078);
+    if (!distant)
+      for (let finger = -1; finger <= 2; finger++)
+        b.tube(
+          pad,
+          [hand[0] - 0.022, hand[1] - 0.015, hand[2] + finger * 0.019],
+          [hand[0] + 0.035, hand[1] - 0.044, hand[2] + finger * 0.019],
+          0.013,
+          0.011,
+          6,
+        );
+    b.slot = 3;
   }
   b.box(black, 0.106, 1.421, -0.379, 0.077, 0.086, 0.578);
   b.box(iron, 0.106, 1.435, -0.454, 0.082, 0.045, 0.334);
+  b.slot = 16;
   b.box(black, 0.106, 1.342, -0.418, 0.069, 0.157, 0.094, 0, [0.19, 0, 0]);
+  b.box(iron, 0.106, 1.273, -0.432, 0.081, 0.024, 0.105);
+  b.slot = 3;
   b.box(charcoal, 0.106, 1.492, -0.344, 0.061, 0.075, 0.107);
   b.axis(black, 0.106, 1.512, -0.332, 0.047, 0.143, 10);
   const diff = id === 'TERN' ? 0.15 : id === 'ARK' ? -0.105 : 0;
@@ -994,7 +1076,11 @@ function makeActor(p) {
     shade,
     x: p.x,
     z: p.z,
-    walk: 0,
+    walk: (Math.abs(p.x * 0.37 + p.z * 0.19) % 1) * tau,
+    breath: Math.abs(p.x + p.z * 3.76) % tau,
+    sight: 0,
+    tilt: 0,
+    exchange: 0,
     motion: 0,
     duck: 0,
     slide: 0,
@@ -1008,6 +1094,49 @@ function makeActor(p) {
   };
   this.actors.set(p.id, a);
   return a;
+}
+// Solve the elbow in chest space, then convert the two rotations back to the
+// local skeleton. Fixed segment lengths keep both wrists attached across aim,
+// reload, sprint and recoil even when the authoritative pose skips a sample.
+const armDir = new V(),
+  pole = new V(),
+  elbowAt = new V(),
+  wristAt = new V(),
+  neutral = new V();
+const inverse = new T.Quaternion(),
+  globalForearm = new T.Quaternion();
+function placeArm(b, left, reach, pull, run, fall) {
+  const index = left ? 10 : 13,
+    upper = b[index],
+    fore = b[index + 1],
+    wrist = b[index + 2],
+    gun = b[3];
+  if (left)
+    wristAt.set(
+      0.044 + 0.023 * reach,
+      -0.063 - 0.069 * reach - 0.199 * pull,
+      -0.53 + 0.136 * reach + 0.06 * pull,
+    );
+  else wristAt.set(0.096, -0.091, -0.28);
+  wristAt.applyQuaternion(gun.quaternion).add(gun.position);
+  if (fall > 0 && left) wristAt.lerp(neutral.set(-0.28, -0.05, 0.08), fall);
+  armDir.subVectors(wristAt, upper.position);
+  const l1 = fore.position.length(),
+    l2 = wrist.position.length();
+  const length = clamp(armDir.length(), abs(l1 - l2) + 0.001, l1 + l2 - 0.001);
+  armDir.normalize();
+  const u = (l1 * l1 + length * length - l2 * l2) / (2 * length);
+  pole.set((left ? -1 : 1) * (0.46 + run * 0.21 + fall * 0.53), -1, 0.29);
+  pole.addScaledVector(armDir, -pole.dot(armDir)).normalize();
+  elbowAt
+    .copy(armDir)
+    .multiplyScalar(u)
+    .addScaledVector(pole, Math.sqrt(max(0, l1 * l1 - u * u)));
+  upper.quaternion.setFromUnitVectors(neutral.copy(fore.position).normalize(), elbowAt.normalize());
+  wristAt.copy(armDir).multiplyScalar(length).addScaledVector(elbowAt, -l1).normalize();
+  globalForearm.setFromUnitVectors(neutral.copy(wrist.position).normalize(), wristAt);
+  fore.quaternion.multiplyQuaternions(inverse.copy(upper.quaternion).invert(), globalForearm);
+  wrist.quaternion.multiplyQuaternions(inverse.copy(globalForearm).invert(), gun.quaternion);
 }
 function updateActor(dt, a, p, t) {
   const u = a.userData,
@@ -1031,7 +1160,9 @@ function updateActor(dt, a, p, t) {
   u.x = a.position.x;
   u.z = a.position.z;
   u.motion = damper(u.motion, alive ? min(1, speed / 2.9) : 0, 16, dt);
-  u.walk += dt * (3.6 + min(6, speed) * 1.65);
+  u.walk += dt * PI * clamp(speed / 1.46, 1.4, 3.52) * min(1, speed * 3);
+  u.sight = damper(u.sight, p.aim && alive && !p.reloading ? 1 : 0, 14, dt);
+  u.tilt = damper(u.tilt, clamp(p.pitch || 0, -0.7, 0.7), 17, dt);
   u.duck = damper(u.duck, alive && p.crouch ? 1 : 0, 15, dt);
   u.slide = damper(u.slide, alive && p.slide > 0 ? 1 : 0, 15, dt);
   u.fall = alive ? 0 : min(1, u.fall + dt * 1.52);
@@ -1047,7 +1178,13 @@ function updateActor(dt, a, p, t) {
   const air = clamp((p.y || 0) * 3, 0, 1),
     run = !!(p.sprint && !p.aim) ? stride : 0;
   const hip = 0.911 - 0.344 * duck - 0.031 * stride + 0.011 * cos(u.walk * 2) * stride - 0.066 * slider;
-  const reload = p.reloading > 0 ? sin((PI * p.reloading) / WEAPONS[p.weapon].reload) : 0;
+  const progress = p.reloading > 0 ? 1 - p.reloading / WEAPONS[p.weapon].reload : 0;
+  u.exchange = progress ? max(progress, min(progress + 0.03, u.exchange + dt / WEAPONS[p.weapon].reload)) : 0;
+  const r = u.exchange,
+    reload = sin(PI * r),
+    breathing = sin(t * 2.53 + u.breath) * (1 - fall) * (1 - stride);
+  const reach = soft(0.068, 0.222, r) * (1 - soft(0.685, 0.875, r)),
+    pull = soft(0.236, 0.413, r) * (1 - soft(0.48, 0.648, r));
   const yaw = a.rotation.y,
     forward = -(sin(yaw) * vx + cos(yaw) * vz) / max(0.01, speed),
     side = (cos(yaw) * vx - sin(yaw) * vz) / max(0.01, speed);
@@ -1058,28 +1195,34 @@ function updateActor(dt, a, p, t) {
   b[0].position.set(0.023 * stride * sin(u.walk), hip + (0.189 - hip) * fall, duck * 0.088 * (1 - fall));
   b[1].rotation.set(
     -0.115 - 0.17 * duck - 0.104 * run + 0.14 * slider + 0.12 * u.hit + 1.6 * fall,
-    0.061 * sin(u.walk) * stride,
+    0.061 * sin(u.walk) * stride - 0.037 * u.sight + 0.008 * breathing,
     0.042 * side * stride + 0.1 * fall,
   );
   b[2].rotation.set(
-    0.119 + 0.14 * duck + clamp(p.pitch || 0, -0.65, 0.65) * 0.7 + 0.29 * fall,
+    0.119 + 0.14 * duck + u.tilt * 0.76 + 0.29 * fall - 0.16 * reload - 0.046 * u.sight,
     -0.026 - 0.22 * fall,
     0.11 * u.hit,
   );
   b[3].rotation.set(
     0.111 +
       0.17 * duck +
-      clamp(p.pitch || 0, -0.7, 0.7) * 0.82 +
+      u.tilt * 0.82 +
+      0.006 * breathing +
       0.054 * u.fire -
       0.49 * run +
       0.27 * reload -
       1.18 * fall,
-    0.27 * reload + 0.097 * run,
+    0.22 * reload + 0.18 * run + 0.043 * run * sin(u.walk),
     -0.52 * reload - 0.24 * fall,
   );
   b[3].position.z = 0.013 + 0.036 * u.fire;
-  b[3].position.x = 0.016 * fall;
-  b[3].position.y = 0.438 - 0.037 * fall;
+  b[3].position.x = 0.016 * fall - 0.062 * u.sight;
+  b[3].position.y =
+    0.438 - 0.037 * fall + 0.082 * u.sight + 0.004 * breathing + 0.023 * run * cos(u.walk * 2);
+  b[16].position.set(0.106, -0.043 - 0.199 * pull, -0.393 + 0.06 * pull);
+  b[16].rotation.z = 0.18 * pull;
+  placeArm(b, true, reach, pull, run, fall);
+  placeArm(b, false, reach, pull, run, fall);
   for (let i = 0; i < 2; i++) {
     const j = 4 + 3 * i,
       sgn = i * 2 - 1,

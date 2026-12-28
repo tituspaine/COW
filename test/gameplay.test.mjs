@@ -102,8 +102,8 @@ test('low cover blocks incoming shots at its true height, with a clear view over
 
 test('a short trigger tap is latched for one tick, with head and body damage resolved by the server', () => {
   const { m, a, b } = pair();
-  applyInput(m, a, { seq: 1, aim: true, fire: true });
-  applyInput(m, a, { seq: 2, aim: true, fire: false });
+  applyInput(m, a, { seq: 1, aim: true, fire: true, pitch: 0.019 });
+  applyInput(m, a, { seq: 2, aim: true, fire: false, pitch: 0.019 });
   advance(m);
   const hit = m.events[0];
   assert.equal(hit.hit, b.id);
@@ -174,7 +174,7 @@ test('server-side history corrects a fast moving target and cannot leak into a r
 test('round score finalizes on the winning shot and resets neutral after intermission', () => {
   const { m, a, b } = pair('offline', 'TERN');
   m.score = [29, 0];
-  applyInput(m, a, { seq: 1, aim: true, fire: true });
+  applyInput(m, a, { seq: 1, aim: true, fire: true, pitch: 0.019 });
   advance(m);
   assert.equal(b.hp, 0);
   assert.equal(a.kills, 1);
@@ -198,7 +198,10 @@ test('protected idle players, delayed healing and reload are simulation-owned', 
   applyInput(m, a, { seq: 1, fire: true, ammo: 999, health: 999 });
   advance(m);
   assert.equal(a.ammo, 1);
-  for (let i = 0; i < 7; i++) advance(m);
+  for (let i = 0; i < 7; i++) {
+    applyInput(m, a, { seq: i + 2, fire: true });
+    advance(m);
+  }
   assert.equal(a.ammo, 0);
   assert.ok(a.reloading > 0);
   const hp = b.hp;

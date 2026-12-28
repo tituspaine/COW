@@ -22,7 +22,7 @@ export function createTransport({
     lastPacket = 0,
     lastPing = 0;
   const send = (message) => {
-    const limit = message.type === 'radio' ? 4096 : 65536;
+    const limit = message.type === 'radio' ? 2500 : message.type === 'input' ? 16384 : 65536;
     if (!ready || ws?.readyState !== WebSocket.OPEN || ws.bufferedAmount > limit) return false;
     try {
       ws.send(JSON.stringify(message));
@@ -36,6 +36,7 @@ export function createTransport({
     clearInterval(watchdog);
     clearTimeout(retry);
     voice.stop();
+    voice.clearMutes();
     voiceButton.disabled = true;
     send({ type: 'leave' });
     const prev = ws;
@@ -150,7 +151,7 @@ export function createTransport({
       if (voice.active()) voice.stop('MIC OFF · TAP TO REJOIN');
     } else check();
   });
-  return { start, stop, send };
+  return { start, stop, send, setMuted: voice.setMuted, isMuted: voice.isMuted };
 }
 
 function createVoice(button, status, send, relayOnly) {
@@ -163,31 +164,58 @@ function createVoice(button, status, send, relayOnly) {
     servers = null,
     epoch = 0,
     refresh = 0,
-    deadline = 0;
+    deadline = 0,
+    monitor = 0,
+    interruption = 0,
+    sequence = 0;
   const peers = new Map(),
+    muted = new Set(),
     inbox = [];
+  function setMuted(pid, value) {
+    if (!pid || pid === id) return;
+    if (value) muted.add(pid);
+    else muted.delete(pid);
+    const p = peers.get(pid);
+    if (p) {
+      p.audio.muted = !!value;
+      p.blocked = false;
+      p.lastAudio = 0;
+      if (value) radio?.drop(pid);
+      else if (!p.radioActive && p.audio.srcObject) play(p);
+      text();
+    }
+  }
   function message(text) {
     if (status.textContent !== text) status.textContent = text;
   }
   function text() {
     if (!stream) return;
     const scopeName = scope === 'room' ? 'ROOM' : 'TEAM';
+    const now = performance.now();
+    if (stream.getAudioTracks()[0]?.muted) return message('MIC INTERRUPTED · TAP TO STOP');
     let connected = 0,
       viaMatch = 0,
+      silenced = 0,
       blocked = false;
     for (const p of peers.values()) {
-      connected += Number(p.connected);
+      if (muted.has(p.pid)) {
+        silenced++;
+        continue;
+      }
+      if (p.lastAudio && now - p.lastAudio < 3200 && !p.blocked) connected++;
       if (p.radioActive) viaMatch++;
-      blocked ||= p.blocked;
+      blocked ||= p.blocked || (p.radioActive && !radio?.running());
     }
     if (blocked) return message('TAP PLAY AREA TO HEAR VOICE');
     const detail = !servers
       ? 'CONNECTING'
       : !peers.size
         ? 'WAITING FOR PLAYERS'
-        : connected
-          ? connected + ' CONNECTED'
-          : 'LINKING';
+        : silenced === peers.size
+          ? 'MUTED'
+          : connected
+            ? connected + ' RECEIVING'
+            : 'LINKING';
     message(scopeName + ' VOICE · ' + detail + (viaMatch ? ' · RADIO' : ''));
   }
   function drop(pid) {
@@ -211,10 +239,12 @@ function createVoice(button, status, send, relayOnly) {
     requesting = false;
     clearTimeout(refresh);
     clearTimeout(deadline);
+    clearInterval(monitor);
+    clearTimeout(interruption);
     if (stream) {
       send({ type: 'voice', enabled: false });
       for (const track of stream.getTracks()) {
-        track.onended = null;
+        track.onended = track.onmute = track.onunmute = null;
         track.stop();
       }
     }
@@ -272,13 +302,13 @@ function createVoice(button, status, send, relayOnly) {
     // the backup until an eligible WebRTC connection actually stalls.
     if (!relayOnly) {
       try {
-        radio = createRadio((data) => {
+        radio = createRadio((data, at) => {
           if (gen !== epoch || !stream || document.hidden) return;
           const to = [];
           for (const p of peers.values()) {
             if (p.radioActive && canHear(p.pid)) to.push(p.pid);
           }
-          if (to.length) send({ type: 'radio', to, data });
+          if (to.length) send({ type: 'radio', to, data, seq: ++sequence, at });
         });
       } catch {}
     }
@@ -301,10 +331,24 @@ function createVoice(button, status, send, relayOnly) {
       track.onended = () => {
         if (gen === epoch) stop('MIC INTERRUPTED · TAP TO REJOIN');
       };
+      track.onmute = () => {
+        if (gen !== epoch) return;
+        text();
+        clearTimeout(interruption);
+        interruption = setTimeout(() => {
+          if (gen === epoch && track.muted) stop('MIC INTERRUPTED · TAP TO REJOIN');
+        }, 4500);
+      };
+      track.onunmute = () => {
+        if (gen !== epoch) return;
+        clearTimeout(interruption);
+        text();
+      };
       if (!send({ type: 'voice', enabled: true, radio: !!radio })) return stop('RECONNECT TO USE MIC');
       button.textContent = 'MIC ON';
       button.classList.add('on');
       button.setAttribute('aria-pressed', 'true');
+      monitor = setInterval(checkMedia, 1000);
       requestIce();
       text();
     } catch (e) {
@@ -335,7 +379,52 @@ function createVoice(button, status, send, relayOnly) {
     );
   }
   function post(p, payload) {
-    if (current(p)) send({ type: 'signal', to: p.pid, payload: { ...payload, sid: p.sid } });
+    return current(p) && send({ type: 'signal', to: p.pid, payload: { ...payload, sid: p.sid } });
+  }
+  // A negotiated connection does not establish that incoming media arrived.
+  // Use progress in RTP counters and playback, or completed Web Audio buffers.
+  async function checkRtc(p) {
+    if (p.polling || !p.connected || !p.audio.srcObject) return;
+    p.polling = true;
+    try {
+      const stats = await p.pc.getStats();
+      if (!current(p) || p.radioActive) return;
+      let packets = 0;
+      stats.forEach((s) => {
+        if (s.type === 'inbound-rtp' && (s.kind || s.mediaType) === 'audio')
+          packets += s.packetsReceived || 0;
+      });
+      if (packets > p.packets) {
+        p.lastWire = performance.now();
+        if (!p.audio.paused && p.audio.currentTime > p.audioTime && !muted.has(p.pid)) {
+          p.lastAudio = p.lastWire;
+          p.blocked = false;
+        } else if (p.audio.paused && !muted.has(p.pid)) p.blocked = true;
+      }
+      p.audioTime = p.audio.currentTime;
+      p.packets = packets;
+    } catch {
+      // Some browser versions expose no stats for a track being replaced.
+    } finally {
+      p.polling = false;
+    }
+  }
+  function checkMedia() {
+    const now = performance.now();
+    for (const p of peers.values()) {
+      if (!p.radioActive) checkRtc(p);
+      if (!p.connected || now - p.lastWire < 7000 || !canHear(p.pid)) continue;
+      p.lastWire = now;
+      if (p.radioActive || !radio) {
+        if (id < p.pid) dial(p.pid);
+        else post(p, { restart: true });
+      } else if (id < p.pid) {
+        p.connected = false;
+        backup(p);
+        scheduleRestart(p, 7200);
+      } else post(p, { restart: true });
+    }
+    text();
   }
   function scheduleRestart(p, delay) {
     if (!current(p) || p.radioActive) return;
@@ -361,12 +450,17 @@ function createVoice(button, status, send, relayOnly) {
         p.radioReady = true;
       }
       if (!accepted && p.connected) return;
-      if (id > p.pid || !accepted) post(p, { radio: true });
+      if ((id > p.pid || !accepted) && !post(p, { radio: true })) {
+        scheduleRestart(p, 1200);
+        return;
+      }
       if (!accepted) return;
       clearTimeout(p.timer);
       clearTimeout(p.backup);
       p.radioActive = true;
       p.connected = true;
+      p.lastAudio = 0;
+      p.lastWire = performance.now();
       p.blocked = false;
       p.pc.ontrack =
         p.pc.onicecandidate =
@@ -386,13 +480,13 @@ function createVoice(button, status, send, relayOnly) {
     p.audio
       .play()
       .then(() => {
-        if (current(p)) {
+        if (current(p) && !p.radioActive) {
           p.blocked = false;
           text();
         }
       })
       .catch(() => {
-        if (current(p)) {
+        if (current(p) && !p.radioActive) {
           p.blocked = true;
           text();
         }
@@ -417,6 +511,7 @@ function createVoice(button, status, send, relayOnly) {
     }
     const audio = document.createElement('audio');
     audio.autoplay = true;
+    audio.muted = muted.has(pid);
     audio.playsInline = true;
     audio.hidden = true;
     document.body.append(audio);
@@ -430,6 +525,12 @@ function createVoice(button, status, send, relayOnly) {
       announced: false,
       timer: 0,
       connected: false,
+      packets: 0,
+      audioTime: 0,
+      lastAudio: 0,
+      lastWire: performance.now(),
+      lastSeq: -1,
+      minLag: Infinity,
       blocked: false,
       chain: Promise.resolve(),
     };
@@ -449,11 +550,14 @@ function createVoice(button, status, send, relayOnly) {
     const changed = () => {
       if (!current(p)) return;
       const state = pc.connectionState || pc.iceConnectionState;
+      const wasConnected = p.connected;
       p.connected = state === 'connected' || state === 'completed';
       if (p.connected) {
+        if (!wasConnected) p.lastWire = performance.now();
         clearTimeout(p.timer);
         clearTimeout(p.backup);
       } else if (state === 'failed' || state === 'disconnected') {
+        p.lastAudio = 0;
         clearTimeout(p.backup);
         p.backup = setTimeout(() => backup(p), state === 'failed' ? 0 : 1900);
         scheduleRestart(p, radio ? 7200 : 3500);
@@ -461,7 +565,7 @@ function createVoice(button, status, send, relayOnly) {
       text();
     };
     pc.oniceconnectionstatechange = pc.onconnectionstatechange = changed;
-    p.backup = setTimeout(() => backup(p), 5400);
+    p.backup = setTimeout(() => backup(p), 3800);
     scheduleRestart(p, 13500);
     return p;
   }
@@ -488,13 +592,13 @@ function createVoice(button, status, send, relayOnly) {
       if (p && p.sid === d.sid && (id > pid || p.radioReady)) backup(p, true);
       return;
     }
-    if (p?.radioActive && p.sid === d.sid) return;
     // A single, deterministic offerer per pair eliminates offer glare. A fresh
     // negotiation ID keeps delayed ICE candidates off the replacement session.
     if (d.restart) {
       if (id < pid && (!p || p.sid === d.sid)) dial(pid);
       return;
     }
+    if (p?.radioActive && p.sid === d.sid) return;
     const offer = d.description?.type === 'offer';
     if (offer) {
       if (id < pid || (p && p.sid === d.sid)) return;
@@ -534,6 +638,9 @@ function createVoice(button, status, send, relayOnly) {
     text();
   }
   return {
+    setMuted,
+    isMuted: (pid) => muted.has(pid),
+    clearMutes: () => muted.clear(),
     reset(newId, newScope) {
       stop();
       id = newId;
@@ -551,7 +658,22 @@ function createVoice(button, status, send, relayOnly) {
     message(m) {
       if (!stream) return;
       if (m.type === 'radio') {
-        if (radio && peers.get(m.from)?.radioActive && canHear(m.from)) radio.receive(m.from, m.data);
+        const p = peers.get(m.from);
+        if (!radio || !p?.radioActive || !canHear(m.from)) return;
+        const now = performance.now();
+        if (Number.isSafeInteger(m.seq) && Number.isSafeInteger(m.at)) {
+          if (m.seq <= p.lastSeq) return;
+          p.lastSeq = m.seq;
+          // Only compare offset changes. The two clocks have different origins.
+          const lag = now - m.at;
+          p.minLag = Math.min(lag, p.minLag + 0.25);
+          if (lag > p.minLag + 240) return;
+        }
+        p.lastWire = now;
+        if (muted.has(m.from)) return;
+        radio.receive(m.from, m.data, () => {
+          if (current(p) && !muted.has(m.from)) p.lastAudio = performance.now();
+        });
       } else if (m.type === 'ice') {
         if (Array.isArray(m.servers) && m.servers.length)
           setServers(m.servers, Math.max(2000, Math.min(720000, m.refreshMs || 720000)));

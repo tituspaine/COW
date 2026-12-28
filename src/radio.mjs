@@ -16,7 +16,9 @@ export function createRadio(onFrame) {
     source = null,
     worker = null,
     silent = null,
-    master = null;
+    master = null,
+    lastCapture = -Infinity,
+    talkingUntil = 0;
   const speakers = new Map();
   function resume() {
     if (closed) return;
@@ -73,8 +75,18 @@ export function createRadio(onFrame) {
         event.data.byteLength !== samples
       )
         return;
+      const now = performance.now();
+      const at = event.timeStamp > 0 && event.timeStamp <= now ? event.timeStamp : now;
+      if (now - at > 180 || now - lastCapture < 24) return;
       const data = new Uint8Array(event.data);
-      onFrame(btoa(String.fromCharCode(...data)));
+      // Hangover preserves word endings. Keep sending occasional silence to
+      // distinguish an idle channel from a failed one without streaming silence.
+      let energy = 0;
+      for (const byte of data) energy += decode[byte] ** 2;
+      if (energy > samples * 0.000002) talkingUntil = now + 420;
+      if (now > talkingUntil && now - lastCapture < 600) return;
+      lastCapture = now;
+      onFrame(btoa(String.fromCharCode(...data)), Math.round(at));
     };
     silent = context.createGain();
     silent.gain.value = 0;
@@ -104,7 +116,7 @@ export function createRadio(onFrame) {
     queue.voices.clear();
     queue.gain.disconnect();
   }
-  function receive(pid, data) {
+  function receive(pid, data, onPlayed) {
     if (closed || context?.state !== 'running' || !master || typeof data !== 'string' || data.length !== 960)
       return;
     let bytes;
@@ -126,7 +138,7 @@ export function createRadio(onFrame) {
     const now = context.currentTime;
     // Schedule on the audio clock. Cap stale packets after a socket burst or
     // an iOS interruption rather than letting a long backlog delay new speech.
-    if (queue.next > now + 0.36 || queue.voices.size >= 8) return;
+    if (queue.next > now + 0.24 || queue.voices.size >= 6) return;
     const discontinuity = queue.next < now + 0.003;
     const at = discontinuity ? now + 0.096 : queue.next;
     const buffer = context.createBuffer(1, samples, rate),
@@ -139,6 +151,7 @@ export function createRadio(onFrame) {
     voice.onended = () => {
       queue.voices.delete(voice);
       voice.disconnect();
+      if (context?.state === 'running' && speakers.get(pid) === queue) onPlayed?.();
     };
     queue.voices.add(voice);
     voice.start(at);
@@ -155,5 +168,5 @@ export function createRadio(onFrame) {
     } catch {}
     context = master = starting = null;
   }
-  return { start, receive, drop, close, resume };
+  return { start, receive, drop, close, resume, running: () => context?.state === 'running' };
 }

@@ -42,8 +42,8 @@ async function until(fn) {
     await wait(15);
   }
 }
-async function join(room, resume) {
-  const sock = new WebSocket(origin + '/api/match?room=' + room + '&map=harbor&rule=control');
+async function join(room, resume, map = 'harbor', rule = 'control') {
+  const sock = new WebSocket(origin + '/api/match?room=' + room + '&map=' + map + '&rule=' + rule);
   const c = {
     send: (x) => sock.send(JSON.stringify(x)),
     close: () => sock.close(1000, 'leave'),
@@ -68,6 +68,30 @@ async function join(room, resume) {
   await until(() => c.full || c.self());
   return c;
 }
+
+test('Crossing requires its own ruleset and remains isolated from existing matches', async () => {
+  for (const [map, rule] of [
+    ['crossing', 'control'],
+    ['crossing', 'engagement'],
+    ['harbor', 'crossing'],
+    ['meridian', 'crossing'],
+  ]) {
+    const response = await mf.dispatchFetch(
+      'http://localhost/api/match?room=GATE&map=' + map + '&rule=' + rule,
+      { headers: { Upgrade: 'websocket' } },
+    );
+    assert.equal(response.status, 400);
+  }
+  const a = await join('GATE', null, 'crossing', 'crossing');
+  const b = await join('GATE', null, 'crossing', 'crossing');
+  const c = await join('GATE', null, 'meridian', 'engagement');
+  assert.equal(a.welcome.room, 'crossing');
+  assert.equal(a.state.rule, 'crossing');
+  assert.equal(a.state.zone.phase, 0);
+  assert.equal(b.state.players.filter((p) => !p.bot).length, 2);
+  assert.equal(c.state.players.filter((p) => !p.bot).length, 1);
+  for (const client of [a, b, c]) client.close();
+});
 
 test('scope checks prevent opposing-team and non-audio signaling', async () => {
   const a = await join('PUBLIC'),
@@ -109,6 +133,28 @@ test('scope checks prevent opposing-team and non-audio signaling', async () => {
 });
 
 const frame = Buffer.alloc(720, 255).toString('base64');
+test('timed radio packets are scoped and reject duplicate or malformed sequence data', async () => {
+  const a = await join('TIMED'),
+    b = await join('TIMED');
+  await Promise.all([consent(a, true), consent(b, true)]);
+  const send = (seq, at) => a.send({ type: 'radio', to: [b.self().id], data: frame, seq, at });
+  send(2, 100);
+  send(2, 100);
+  send(1, 130);
+  send(3, -1);
+  send(4.2, 190);
+  send(5, 220);
+  await until(() => b.radio.at(-1)?.seq === 5);
+  assert.deepEqual(
+    b.radio.map((m) => [m.seq, m.at]),
+    [
+      [2, 100],
+      [5, 220],
+    ],
+  );
+  a.close();
+  b.close();
+});
 async function consent(peer, radio, enabled = true) {
   const at = (peer.pong || 0) + 1;
   peer.send({ type: 'voice', enabled, radio });

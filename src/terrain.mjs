@@ -1,6 +1,7 @@
 // Static arena mesh compiler. Faces share baked directional lighting and a small
 // set of repeating photographic textures. The floor gets a separate light map.
 import * as T from 'three';
+import { buildQuay, terminals } from './crossing.mjs';
 import { MAPS } from './sim.mjs';
 const cache = new Map();
 const rnd = (s) => () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
@@ -21,11 +22,12 @@ export function preload(map) {
     'concrete_slab_wall_02',
     'painted_metal_shutter',
     'plywood',
-    ...(map === 'harbor' ? ['harbor-sky', 'asphalt_02'] : ['alpine-sky', 'snow_02', 'snow_04']),
+    ...(map === 'crossing' ? ['quay'] : []),
+    ...(map !== 'meridian' ? ['harbor-sky', 'asphalt_02'] : ['alpine-sky', 'snow_02', 'snow_04']),
   ])
     photo(n);
 }
-function paintMap(blocks, snow) {
+function paintMap(blocks, snow, quay) {
   const c = document.createElement('canvas');
   c.width = c.height = 1024;
   const b = c.getContext('2d'),
@@ -57,6 +59,54 @@ function paintMap(blocks, snow) {
       b.fillStyle = 'rgba(18,23,31,.059)';
       b.fillRect(x - w / 2 - s, z - d / 2 - s, w + 2 * s, d + 2 * s);
     }
+  }
+  if (quay) {
+    // Baked pools of light, service stains, and dense shade beneath the roof.
+    const rand = rnd(8753);
+    b.fillStyle = 'rgba(19,32,44,.52)';
+    b.fillRect(-10.45, -9.45, 20.9, 18.9);
+    for (const [x, z] of [
+      [0, 0],
+      [-6, 4],
+      [6, -4],
+      [0, 10],
+      [0, -10],
+      [-29, 0],
+      [31, 0],
+      [-17, 23],
+      [17, -23],
+    ]) {
+      const grad = b.createRadialGradient(x, z, 0.1, x, z, 5);
+      grad.addColorStop(0, 'rgba(255,200,115,.51)');
+      grad.addColorStop(1, 'rgba(245,178,74,0)');
+      b.fillStyle = grad;
+      b.fillRect(x - 5, z - 5, 10, 10);
+    }
+    b.save();
+    for (let i = 0; i < 52; i++) {
+      const x = rand() * 80 - 40,
+        z = rand() * 80 - 40;
+      b.save();
+      b.translate(x, z);
+      b.rotate(rand() * 2);
+      b.scale(0.4 + rand(), 0.18 + rand() * 0.5);
+      const smear = b.createRadialGradient(0, 0, 0, 0, 0, 2.7);
+      smear.addColorStop(0, 'rgba(38,27,16,.24)');
+      smear.addColorStop(1, 'rgba(56,39,24,0)');
+      b.fillStyle = smear;
+      b.fillRect(-3, -3, 6, 6);
+      b.restore();
+    }
+    b.strokeStyle = 'rgba(33,24,16,.12)';
+    for (const v of [-1, 1])
+      for (let j = 0; j < 4; j++) {
+        b.beginPath();
+        b.lineWidth = 0.19;
+        b.moveTo(v * 34 + j * 1.66, -40);
+        b.bezierCurveTo(v * 28 + j * 1.66, -12, v * 25 + j * 1.66, 14, v * 35 + j * 1.66, 39);
+        b.stroke();
+      }
+    b.restore();
   }
   const texture = new T.CanvasTexture(c);
   texture.flipY = false;
@@ -132,7 +182,7 @@ function signAtlas(snow) {
   return texture;
 }
 const vertex = `attribute vec3 tint;varying vec3 vTint;varying vec2 vUv;varying vec3 wp;
-void main(){wp=position;vUv=uv;vTint=tint;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`;
+void main(){wp=(modelMatrix*vec4(position,1.)).xyz;vUv=uv;vTint=tint;gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);}`;
 const haze = `vec3 fog(vec3 color, vec3 p){
  vec3 ray=p-cameraPosition; float dist=length(ray); float mist=1.-exp(-dist*dist*.00019);
  float glow=pow(max(dot(normalize(ray),normalize(vec3(-.82,.36,-.59))),0.),6.);
@@ -144,7 +194,7 @@ function ground(scene, snow, map, sky, hue) {
     uniforms: {
       road: { value: photo(snow ? 'snow_04' : 'asphalt_02') },
       grain: { value: photo(snow ? 'snow_02' : 'concrete_wall_007') },
-      lightmap: { value: paintMap(map.blocks, snow) },
+      lightmap: { value: paintMap(map.blocks, snow, map === MAPS.crossing) },
       hazeColor: hue,
       env: { value: sky },
       mirror: { value: null },
@@ -183,11 +233,30 @@ function ground(scene, snow, map, sky, hue) {
  c+=vec3(.75,.53,.29)*spec*(.12+wet*.9)*sh;
  `
  }
+ ${
+   map === MAPS.crossing
+     ? `
+ vec2 curb=abs(uv);
+ vec2 pave=uv*vec2(1.4,2.65);pave.x+=.5*mod(floor(pave.y),2.);
+ vec2 paver=abs(fract(pave)-.5);
+ float fade=1.-smoothstep(5.,24.,length(wp-cameraPosition));
+ float seam=smoothstep(.434,.496,max(paver.x,paver.y));
+ float paving=step(curb.x,10.)*step(curb.y,9.)+step(33.,uv.x);
+ c*=1.-paving*seam*.42*fade;
+ float stripe=step(abs(curb.y-29.7),.074)*step(.4,fract(uv.x*.25));
+ stripe+=step(abs(curb.x-31.),.068);
+ stripe+=step(abs(curb.y-11.8),1.0)*step(curb.x,3.8)*step(.47,fract(uv.x));
+ c=mix(c,vec3(.87,.73,.46)*sh,stripe*smoothstep(.24,.54,dust.r)*.68);
+ c=(c-.29)*1.17+.26;c+=vec3(.033,.035,.047)*fade;
+ `
+     : ''
+ }
  gl_FragColor=vec4(fog(c,wp),1.);
  }`,
   });
   const geo = new T.PlaneGeometry(110, 110);
   geo.rotateX(-Math.PI / 2);
+  if (map === MAPS.crossing) geo.translate(-13.93, 0, 0);
   let o = new T.Mesh(geo, mat);
   o.renderOrder = -2;
   scene.add(o);
@@ -197,8 +266,11 @@ export function terrain(scene, name) {
   const map = MAPS[name],
     snow = map.theme === 'snow',
     rn = rnd(snow ? 987 : 19);
+  const quay = name === 'crossing';
   const sky = photo(snow ? 'alpine-sky' : 'harbor-sky'),
-    hue = { value: new T.Vector3(...(snow ? [0.75, 0.81, 0.87] : [0.62, 0.69, 0.74])) };
+    hue = {
+      value: new T.Vector3(...(quay ? [0.415, 0.501, 0.55] : snow ? [0.75, 0.81, 0.87] : [0.62, 0.69, 0.74])),
+    };
   let dome = new T.Mesh(
     new T.SphereGeometry(148, 48, 22),
     new T.ShaderMaterial({
@@ -207,14 +279,14 @@ export function terrain(scene, name) {
       uniforms: { tex: { value: sky }, hazeColor: hue },
       vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.);}`,
       fragmentShader: `varying vec2 vUv;uniform sampler2D tex;uniform vec3 hazeColor;
- void main(){vec3 c=texture2D(tex,vec2(vUv.x+${snow ? '.12' : '.24'},vUv.y-${snow ? '.066' : '.004'})).rgb;gl_FragColor=vec4(mix(hazeColor,c,smoothstep(.465,.55,vUv.y)),1.);}`,
+ void main(){vec3 c=texture2D(tex,vec2(vUv.x+${snow ? '.12' : '.24'},vUv.y-${snow ? '.066' : '.004'})).rgb;gl_FragColor=vec4(mix(hazeColor,c*${quay ? 'vec3(.85,.89,.93)' : 'vec3(1.)'},smoothstep(.46,.54,vUv.y)),1.);}`,
     }),
   );
   dome.frustumCulled = false;
   dome.renderOrder = 4;
   scene.add(dome);
   const floor = ground(scene, snow, map, sky, hue);
-  let atlas = signAtlas(snow),
+  let atlas = quay ? terminals() : signAtlas(snow),
     batches = new Map();
   function face(tex, color, verts, n, uv, light = 1) {
     let b = batches.get(tex);
@@ -339,237 +411,267 @@ export function terrain(scene, name) {
     sheet = 'painted_metal_shutter',
     slab = 'concrete_slab_wall_02',
     lights = [];
-  for (let i = 0; i < map.blocks.length; i++) {
-    let [x, z, w, d, h, kind] = map.blocks[i],
-      house = kind === 'warehouse',
-      container = kind === 'container',
-      crate = kind === 'crate',
-      low = kind === 'barrier';
-    let col = [0xc55126, 0x24545e, 0x244c61, 0xb17647, 0x9b4333][i % 5];
-    if (house) {
-      box(x, 0, z, w, h, d, 0xf0f3f5, concrete, 5);
-      box(x, h * 0.49, z, w + 0.035, h * 0.51, d + 0.035, snow ? 0x405564 : 0x475960, sheet, 3.5, 1.6);
-      box(x, h, z, w + 0.55, 0.22, d + 0.55, snow ? 0xd7e2ea : dark);
-      box(x, 0.05, z, w + 0.08, 0.32, d + 0.08, 0x737f85, concrete, 4);
-      box(x, h * 0.49 - 0.12, z, w + 0.085, 0.14, d + 0.085, snow ? red : bright);
-      let sx = x - w * 0.22;
-      box(sx, h + 0.23, z, 2.3, 0.93, 1.8, 0xb9c2bd);
-      box(sx, h + 0.29, z + 0.92, 2, 0.68, 0.03, steel, sheet, 2);
-      for (let q = 0; q < 3; q++) box(x + w * 0.24 + q * 0.4, h, z - 0.5, 0.24, 1.2 + q * 0.4, 0.24, steel);
-      for (let side of [-1, 1]) {
-        box(x, h + 0.85, z + side * d * 0.48, w, 0.065, 0.06, trim);
-        for (let s = -w * 0.48; s < w * 0.49; s += 1.8)
-          box(x + s, h + 0.15, z + side * d * 0.48, 0.055, 0.73, 0.055, trim);
-      }
-    } else if (container) {
-      box(x, 0, z, w, h, d, col, 'rusty_painted_metal', 3.25, 2.35);
-      for (let k of [0.02, h - 0.14]) box(x, k, z, w + 0.08, 0.13, d + 0.08, dark);
-    } else if (crate) {
-      box(x, 0, z, w, h, d, 0xe1ceac, 'plywood', 2.1, 1.4);
-      for (let k of [0, h - 0.12]) box(x, k, z, w + 0.08, 0.12, d + 0.08, 0x675240);
-    } else {
-      box(x, 0, z, w, h, d, 0xcdd0d0, slab, 3);
-      box(x, h - 0.1, z, w + 0.07, 0.11, d + 0.07, snow ? 0xe2e7ed : trim);
-    }
-    for (let [nx, nz] of [
-      [0, 1],
-      [0, -1],
-      [1, 0],
-      [-1, 0],
-    ]) {
-      let dx = nz,
-        dz = -nx,
-        width = nx ? d : w,
-        xx = x + (nx * w) / 2,
-        zz = z + (nz * d) / 2;
-      const panel = (u, y, q, a, b, c, col, tex = '', scale = 3, light = 1) =>
-        box(xx + u * dx + nx * q, y, zz + u * dz + nz * q, nx ? c : a, b, nx ? a : c, col, tex, scale, light);
-      const sign = (u, y, q, a, b, key) =>
-        wall(xx + u * dx + nx * q, zz + u * dz + nz * q, dx, dz, y, b, a, 'sign', 0xffffff, 1, 1.23, key);
+  if (quay) {
+    floor.userData.crossing = buildQuay({
+      scene,
+      map,
+      rn,
+      box,
+      wall,
+      face,
+      beam,
+      lights,
+      floor,
+      photo,
+      batches,
+    });
+  } else {
+    for (let i = 0; i < map.blocks.length; i++) {
+      let [x, z, w, d, h, kind] = map.blocks[i],
+        house = kind === 'warehouse',
+        container = kind === 'container',
+        crate = kind === 'crate',
+        low = kind === 'barrier';
+      let col = [0xc55126, 0x24545e, 0x244c61, 0xb17647, 0x9b4333][i % 5];
       if (house) {
-        for (let j = -width / 2 + 0.28; j < width / 2; j += 3.5) panel(j, 0, 0.05, 0.12, h, 0.13, steel);
-        let wide = width > 7,
-          door = -width * 0.2,
-          dh = 2.78;
-        panel(door, 0, 0.122, 3.14, dh + 0.12, 0.1, dark);
-        panel(door, 0.06, 0.18, 2.91, dh - 0.07, 0.045, 0xb8bec5, sheet, 3);
-        panel(door, dh + 0.07, 0.15, 3.48, 0.19, 0.38, steel);
-        panel(door, dh + 0.11, 0.35, 1.8, 0.065, 0.06, 0xffe6ba, '', 1, 1.65);
-        for (let s of [-1, 1]) {
-          panel(door + s * 1.46, 0, 0.2, 0.1, 1.22, 0.12, bright);
-          for (let k = 0; k < 3; k++) panel(door + s * 1.46, 0.23 + k * 0.32, 0.21, 0.11, 0.14, 0.13, dark);
+        box(x, 0, z, w, h, d, 0xf0f3f5, concrete, 5);
+        box(x, h * 0.49, z, w + 0.035, h * 0.51, d + 0.035, snow ? 0x405564 : 0x475960, sheet, 3.5, 1.6);
+        box(x, h, z, w + 0.55, 0.22, d + 0.55, snow ? 0xd7e2ea : dark);
+        box(x, 0.05, z, w + 0.08, 0.32, d + 0.08, 0x737f85, concrete, 4);
+        box(x, h * 0.49 - 0.12, z, w + 0.085, 0.14, d + 0.085, snow ? red : bright);
+        let sx = x - w * 0.22;
+        box(sx, h + 0.23, z, 2.3, 0.93, 1.8, 0xb9c2bd);
+        box(sx, h + 0.29, z + 0.92, 2, 0.68, 0.03, steel, sheet, 2);
+        for (let q = 0; q < 3; q++) box(x + w * 0.24 + q * 0.4, h, z - 0.5, 0.24, 1.2 + q * 0.4, 0.24, steel);
+        for (let side of [-1, 1]) {
+          box(x, h + 0.85, z + side * d * 0.48, w, 0.065, 0.06, trim);
+          for (let s = -w * 0.48; s < w * 0.49; s += 1.8)
+            box(x + s, h + 0.15, z + side * d * 0.48, 0.055, 0.73, 0.055, trim);
         }
-        if (wide) {
-          sign(width * 0.23, 1.23, 0.19, 2.87, 0.67, i % 4);
-          sign(width * 0.23, 0.76, 0.19, 1.37, 0.32, 7);
-          panel(width * 0.23, 1.19, 0.123, 2.98, 0.76, 0.1, steel);
-        }
-        for (let u = -width * 0.5 + 1.43; u < width * 0.5 - 0.85; u += 2.48) {
-          let cy = h - 0.99;
-          panel(u, cy - 0.49, 0.115, 2.24, 0.96, 0.09, dark);
-          for (let k = 0; k < 4; k++)
-            panel(
-              u + (k - 1.5) * 0.527,
-              cy - 0.42,
-              0.166,
-              0.49,
-              0.8,
-              0.035,
-              rn() > 0.84 ? 0xfbc686 : 0x7593a0,
-              '',
-              1,
-              0.57 + rn() * 0.52,
-            );
-          panel(u, cy - 0.06, 0.194, 2.17, 0.048, 0.04, dark);
-          panel(u, cy - 0.54, 0.15, 2.33, 0.065, 0.23, steel);
-        }
-        panel(width / 2 - 0.3, 0, 0.14, 0.12, h, 0.13, 0x515956);
-        for (let j = 0.5; j < h; j += 1.2) panel(width / 2 - 0.3, j, 0.15, 0.15, 0.048, 0.15, trim);
       } else if (container) {
-        for (let s of [-1, 1]) panel(s * (width * 0.5 - 0.074), 0, 0.025, 0.15, h, 0.105, col);
-        if (width > Math.min(w, d) + 0.1) {
-          for (let j = -width / 2 + 0.24; j < width / 2 - 0.2; j += 0.365)
-            panel(j, 0.14, 0.035, 0.146, h - 0.28, 0.075, col, 'rusty_painted_metal', 3, 2.78);
-          sign(-width * 0.28, h * 0.59, 0.1, 2.1, 0.42, 8);
-          sign(width * 0.32, 0.22, 0.098, 0.69, 0.27, 6);
-        } else {
-          for (let j of [-0.34, -0.13, 0.13, 0.34]) {
-            panel(j * width, 0.11, 0.077, 0.06, h - 0.22, 0.075, trim);
-            panel(j * width, 0.7, 0.13, 0.38, 0.045, 0.05, trim);
-          }
-          panel(0, 0.09, 0.04, 0.06, h - 0.18, 0.06, dark);
-          sign(0.23 * width, h - 0.78, 0.108, 0.61, 0.41, 6);
-        }
+        box(x, 0, z, w, h, d, col, 'rusty_painted_metal', 3.25, 2.35);
+        for (let k of [0.02, h - 0.14]) box(x, k, z, w + 0.08, 0.13, d + 0.08, dark);
       } else if (crate) {
-        for (let k of [-0.46, -0.26, 0.26, 0.46])
-          panel(width * k, 0, 0.04, 0.09, h, 0.095, k === -0.26 || k === 0.26 ? dark : 0x886c48);
-        sign(0, 0.45 * h, 0.06, Math.min(0.9, width * 0.36), 0.27, 10);
-      } else if (width > 1.6) {
-        sign(0, h * 0.58, 0.015, width - 0.32, 0.21, 15);
-        for (let q = -width * 0.5 + 0.22; q < width * 0.5; q += 2.4) panel(q, 0, 0.02, 0.065, h, 0.045, steel);
-        if (!low) sign(0, 0.52, 0.045, 1.7, 0.43, 11);
+        box(x, 0, z, w, h, d, 0xe1ceac, 'plywood', 2.1, 1.4);
+        for (let k of [0, h - 0.12]) box(x, k, z, w + 0.08, 0.12, d + 0.08, 0x675240);
+      } else {
+        box(x, 0, z, w, h, d, 0xcdd0d0, slab, 3);
+        box(x, h - 0.1, z, w + 0.07, 0.11, d + 0.07, snow ? 0xe2e7ed : trim);
       }
-    }
-  }
-  // Mark out vehicle lanes and drainage grilles with broken, sun-bleached paint.
-  for (let s of [-1, 1]) {
-    for (let j = -39; j < 39; j += 4.2) {
-      box(s * 36, 0.012, j, 0.105, 0.004, 2.43, 0xd59b45);
-      box(j, 0.012, s * 32, 2.44, 0.004, 0.12, 0xe6d3ac);
-    }
-    for (let j = -28; j <= 28; j += 7) {
-      box(s * 32, 0.013, j, 4.7, 0.004, 0.075, 0xbdb7a4);
-      box(j, 0.014, s * 36, 0.085, 0.004, 3.51, 0xbdb7a4);
-    }
-    for (let j = -36; j <= 36; j += 12) {
-      box(s * 37.5, 0.009, j, 0.75, 0.009, 1.43, dark);
-      for (let k = 0; k < 11; k++) box(s * 37.5, 0.019, j - 0.64 + k * 0.125, 0.77, 0.005, 0.066, steel);
-    }
-  }
-  // Perimeter service roads, cable runs, floodlights and industrial silhouettes.
-  for (let s of [-1, 1]) {
-    box(s * 41.65, 0, 0, 0.65, 2.44, 84, 0x999da3, slab, 5);
-    box(0, 0, s * 41.65, 84, 2.44, 0.65, 0x999da3, slab, 5);
-    for (let i = -40; i < 42; i += 5) {
-      box(s * 41.4, 0, i, 0.22, 3.36, 0.22, dark);
-      box(i, 0, s * 41.4, 0.22, 3.36, 0.22, dark);
-    }
-    for (let i = 0; i < 3; i++) {
-      box(s * 41.4, 2.7 + i * 0.29, 0, 0.027, 0.027, 82, steel);
-      box(0, 2.7 + i * 0.29, s * 41.4, 82, 0.027, 0.027, steel);
-    }
-    for (let z = -36; z <= 36; z += 18) {
-      box(s * 41.27, 0, z, 0.2, 9, 0.2, dark);
-      box(s * 40.57, 8.6, z, 1.55, 0.12, 0.19, steel);
-      box(s * 39.9, 8.4, z, 0.57, 0.23, 1.26, dark);
-      box(s * 39.9, 8.39, z, 0.61, 0.14, 1.19, 0xffe2a3, '', 1, 2.1);
-      lights.push(s * 39.9, 8.4, z);
-      if (z < 36)
-        for (let j = 0; j < 6; j++) {
-          let height = (k) => 8.7 - Math.sin((k * Math.PI) / 6) * 1.24;
-          beam([s * 41.27, height(j), z + j * 3], [s * 41.27, height(j + 1), z + j * 3 + 3], 0.051, dark);
-        }
-    }
-    if (!snow) {
-      for (let i = -44; i < 46; i += 8) {
-        let y = rn() * 9 + 4;
-        box(s * 53, 0, i, 11, y, 7.9, 0x5c6c74, concrete, 7);
-        for (let j = 0; j < 4; j++)
-          box(s * 47.43, y - 2, i + j * 1.7 - 2.45, 0.15, 0.78, 1.43, rn() > 0.74 ? 0xffc268 : dark);
-        box(s * 53, y, i, 11.5, 0.38, 8, steel);
-        for (let j = 0; j < 2; j++) box(s * 54, y, i + j * 2, 0.53, rn() * 6, 0.53, dark);
-      }
-      for (let i = -42; i < 42; i += 10)
-        for (let j = 0; j < Math.floor(1 + rn() * 3); j++)
+      for (let [nx, nz] of [
+        [0, 1],
+        [0, -1],
+        [1, 0],
+        [-1, 0],
+      ]) {
+        let dx = nz,
+          dz = -nx,
+          width = nx ? d : w,
+          xx = x + (nx * w) / 2,
+          zz = z + (nz * d) / 2;
+        const panel = (u, y, q, a, b, c, col, tex = '', scale = 3, light = 1) =>
           box(
-            i,
-            j * 2.78,
-            s * 49,
-            9.9,
-            2.74,
-            3.4,
-            [0x3f606c, 0x80392f, 0x977449, 0x524837][Math.floor(rn() * 4)],
-            'rusty_painted_metal',
-            3,
-            1.66,
+            xx + u * dx + nx * q,
+            y,
+            zz + u * dz + nz * q,
+            nx ? c : a,
+            b,
+            nx ? a : c,
+            col,
+            tex,
+            scale,
+            light,
           );
-      for (let x of [-30, 18]) {
-        let z = s * 54,
-          h = x < 0 ? 23 : 18;
-        for (let k of [-1, 1]) {
-          beam([x + k * 7, 0, z], [x + k * 3, h, z], 1.6, red);
-          beam([x + k * 3, h, z], [x, h + 9, z], 0.8, red);
-          beam([x, h + 9, z], [x + k * 19, h, z], 0.15, dark);
-          beam([x, h + 9, z], [x + k * 13, h, z], 0.12, dark);
-          beam([x + k * 3, h, z], [x - k * 6, 4, z], 0.44, red);
+        const sign = (u, y, q, a, b, key) =>
+          wall(xx + u * dx + nx * q, zz + u * dz + nz * q, dx, dz, y, b, a, 'sign', 0xffffff, 1, 1.23, key);
+        if (house) {
+          for (let j = -width / 2 + 0.28; j < width / 2; j += 3.5) panel(j, 0, 0.05, 0.12, h, 0.13, steel);
+          let wide = width > 7,
+            door = -width * 0.2,
+            dh = 2.78;
+          panel(door, 0, 0.122, 3.14, dh + 0.12, 0.1, dark);
+          panel(door, 0.06, 0.18, 2.91, dh - 0.07, 0.045, 0xb8bec5, sheet, 3);
+          panel(door, dh + 0.07, 0.15, 3.48, 0.19, 0.38, steel);
+          panel(door, dh + 0.11, 0.35, 1.8, 0.065, 0.06, 0xffe6ba, '', 1, 1.65);
+          for (let s of [-1, 1]) {
+            panel(door + s * 1.46, 0, 0.2, 0.1, 1.22, 0.12, bright);
+            for (let k = 0; k < 3; k++) panel(door + s * 1.46, 0.23 + k * 0.32, 0.21, 0.11, 0.14, 0.13, dark);
+          }
+          if (wide) {
+            sign(width * 0.23, 1.23, 0.19, 2.87, 0.67, i % 4);
+            sign(width * 0.23, 0.76, 0.19, 1.37, 0.32, 7);
+            panel(width * 0.23, 1.19, 0.123, 2.98, 0.76, 0.1, steel);
+          }
+          for (let u = -width * 0.5 + 1.43; u < width * 0.5 - 0.85; u += 2.48) {
+            let cy = h - 0.99;
+            panel(u, cy - 0.49, 0.115, 2.24, 0.96, 0.09, dark);
+            for (let k = 0; k < 4; k++)
+              panel(
+                u + (k - 1.5) * 0.527,
+                cy - 0.42,
+                0.166,
+                0.49,
+                0.8,
+                0.035,
+                rn() > 0.84 ? 0xfbc686 : 0x7593a0,
+                '',
+                1,
+                0.57 + rn() * 0.52,
+              );
+            panel(u, cy - 0.06, 0.194, 2.17, 0.048, 0.04, dark);
+            panel(u, cy - 0.54, 0.15, 2.33, 0.065, 0.23, steel);
+          }
+          panel(width / 2 - 0.3, 0, 0.14, 0.12, h, 0.13, 0x515956);
+          for (let j = 0.5; j < h; j += 1.2) panel(width / 2 - 0.3, j, 0.15, 0.15, 0.048, 0.15, trim);
+        } else if (container) {
+          for (let s of [-1, 1]) panel(s * (width * 0.5 - 0.074), 0, 0.025, 0.15, h, 0.105, col);
+          if (width > Math.min(w, d) + 0.1) {
+            for (let j = -width / 2 + 0.24; j < width / 2 - 0.2; j += 0.365)
+              panel(j, 0.14, 0.035, 0.146, h - 0.28, 0.075, col, 'rusty_painted_metal', 3, 2.78);
+            sign(-width * 0.28, h * 0.59, 0.1, 2.1, 0.42, 8);
+            sign(width * 0.32, 0.22, 0.098, 0.69, 0.27, 6);
+          } else {
+            for (let j of [-0.34, -0.13, 0.13, 0.34]) {
+              panel(j * width, 0.11, 0.077, 0.06, h - 0.22, 0.075, trim);
+              panel(j * width, 0.7, 0.13, 0.38, 0.045, 0.05, trim);
+            }
+            panel(0, 0.09, 0.04, 0.06, h - 0.18, 0.06, dark);
+            sign(0.23 * width, h - 0.78, 0.108, 0.61, 0.41, 6);
+          }
+        } else if (crate) {
+          for (let k of [-0.46, -0.26, 0.26, 0.46])
+            panel(width * k, 0, 0.04, 0.09, h, 0.095, k === -0.26 || k === 0.26 ? dark : 0x886c48);
+          sign(0, 0.45 * h, 0.06, Math.min(0.9, width * 0.36), 0.27, 10);
+        } else if (width > 1.6) {
+          sign(0, h * 0.58, 0.015, width - 0.32, 0.21, 15);
+          for (let q = -width * 0.5 + 0.22; q < width * 0.5; q += 2.4)
+            panel(q, 0, 0.02, 0.065, h, 0.045, steel);
+          if (!low) sign(0, 0.52, 0.045, 1.7, 0.43, 11);
         }
-        box(x, h, z, 45, 1.1, 2.6, red);
-        box(x, h + 1.15, z, 45, 0.27, 2.8, steel);
-        box(x - 16, h + 1.4, z, 5, 2.7, 3.4, 0xd3caba);
-        box(x + 13, h - 1.9, z, 2.5, 2, 2.7, steel);
-        for (let j of [12.5, 13.5]) box(x + j, 6, z, 0.074, h - 6, 0.06, dark);
-        box(x + 13, 6, z, 5, 0.5, 1.3, bright);
-        box(x, h + 9, z, 0.32, 0.41, 0.32, 0xff1d0b, '', 1, 2);
       }
-    } else {
-      for (let i = -38; i < 44; i += 3) {
-        const x = i + rn() * 2,
-          z = s * (46 + rn() * 12),
-          h = 4 + rn() * 11;
-        for (let j = 0; j < 4; j++) {
-          const y = h * (0.08 + j * 0.19),
-            r = h * (0.25 - j * 0.038);
-          for (let a = 0; a < 4; a++) {
-            let u = a * Math.PI * 0.5 + 0.5;
-            let A = [x + Math.cos(u) * r, y, z + Math.sin(u) * r],
-              B = [x - Math.sin(u) * r, y, z + Math.cos(u) * r],
-              C = [x, y + h * 0.54, z];
-            face(
-              'snow_02',
-              j < 2 ? 0x425e57 : 0x92a09b,
-              [B, A, C, C],
-              [Math.cos(u), 0.4, Math.sin(u)],
-              [0, 0, 1, 0, 0.5, 1, 0.5, 1],
+    }
+    // Mark out vehicle lanes and drainage grilles with broken, sun-bleached paint.
+    for (let s of [-1, 1]) {
+      for (let j = -39; j < 39; j += 4.2) {
+        box(s * 36, 0.012, j, 0.105, 0.004, 2.43, 0xd59b45);
+        box(j, 0.012, s * 32, 2.44, 0.004, 0.12, 0xe6d3ac);
+      }
+      for (let j = -28; j <= 28; j += 7) {
+        box(s * 32, 0.013, j, 4.7, 0.004, 0.075, 0xbdb7a4);
+        box(j, 0.014, s * 36, 0.085, 0.004, 3.51, 0xbdb7a4);
+      }
+      for (let j = -36; j <= 36; j += 12) {
+        box(s * 37.5, 0.009, j, 0.75, 0.009, 1.43, dark);
+        for (let k = 0; k < 11; k++) box(s * 37.5, 0.019, j - 0.64 + k * 0.125, 0.77, 0.005, 0.066, steel);
+      }
+    }
+    // Perimeter service roads, cable runs, floodlights and industrial silhouettes.
+    for (let s of [-1, 1]) {
+      box(s * 41.65, 0, 0, 0.65, 2.44, 84, 0x999da3, slab, 5);
+      box(0, 0, s * 41.65, 84, 2.44, 0.65, 0x999da3, slab, 5);
+      for (let i = -40; i < 42; i += 5) {
+        box(s * 41.4, 0, i, 0.22, 3.36, 0.22, dark);
+        box(i, 0, s * 41.4, 0.22, 3.36, 0.22, dark);
+      }
+      for (let i = 0; i < 3; i++) {
+        box(s * 41.4, 2.7 + i * 0.29, 0, 0.027, 0.027, 82, steel);
+        box(0, 2.7 + i * 0.29, s * 41.4, 82, 0.027, 0.027, steel);
+      }
+      for (let z = -36; z <= 36; z += 18) {
+        box(s * 41.27, 0, z, 0.2, 9, 0.2, dark);
+        box(s * 40.57, 8.6, z, 1.55, 0.12, 0.19, steel);
+        box(s * 39.9, 8.4, z, 0.57, 0.23, 1.26, dark);
+        box(s * 39.9, 8.39, z, 0.61, 0.14, 1.19, 0xffe2a3, '', 1, 2.1);
+        lights.push(s * 39.9, 8.4, z);
+        if (z < 36)
+          for (let j = 0; j < 6; j++) {
+            let height = (k) => 8.7 - Math.sin((k * Math.PI) / 6) * 1.24;
+            beam([s * 41.27, height(j), z + j * 3], [s * 41.27, height(j + 1), z + j * 3 + 3], 0.051, dark);
+          }
+      }
+      if (!snow) {
+        for (let i = -44; i < 46; i += 8) {
+          let y = rn() * 9 + 4;
+          box(s * 53, 0, i, 11, y, 7.9, 0x5c6c74, concrete, 7);
+          for (let j = 0; j < 4; j++)
+            box(s * 47.43, y - 2, i + j * 1.7 - 2.45, 0.15, 0.78, 1.43, rn() > 0.74 ? 0xffc268 : dark);
+          box(s * 53, y, i, 11.5, 0.38, 8, steel);
+          for (let j = 0; j < 2; j++) box(s * 54, y, i + j * 2, 0.53, rn() * 6, 0.53, dark);
+        }
+        for (let i = -42; i < 42; i += 10)
+          for (let j = 0; j < Math.floor(1 + rn() * 3); j++)
+            box(
+              i,
+              j * 2.78,
+              s * 49,
+              9.9,
+              2.74,
+              3.4,
+              [0x3f606c, 0x80392f, 0x977449, 0x524837][Math.floor(rn() * 4)],
+              'rusty_painted_metal',
+              3,
+              1.66,
             );
+        for (let x of [-30, 18]) {
+          let z = s * 54,
+            h = x < 0 ? 23 : 18;
+          for (let k of [-1, 1]) {
+            beam([x + k * 7, 0, z], [x + k * 3, h, z], 1.6, red);
+            beam([x + k * 3, h, z], [x, h + 9, z], 0.8, red);
+            beam([x, h + 9, z], [x + k * 19, h, z], 0.15, dark);
+            beam([x, h + 9, z], [x + k * 13, h, z], 0.12, dark);
+            beam([x + k * 3, h, z], [x - k * 6, 4, z], 0.44, red);
+          }
+          box(x, h, z, 45, 1.1, 2.6, red);
+          box(x, h + 1.15, z, 45, 0.27, 2.8, steel);
+          box(x - 16, h + 1.4, z, 5, 2.7, 3.4, 0xd3caba);
+          box(x + 13, h - 1.9, z, 2.5, 2, 2.7, steel);
+          for (let j of [12.5, 13.5]) box(x + j, 6, z, 0.074, h - 6, 0.06, dark);
+          box(x + 13, 6, z, 5, 0.5, 1.3, bright);
+          box(x, h + 9, z, 0.32, 0.41, 0.32, 0xff1d0b, '', 1, 2);
+        }
+      } else {
+        for (let i = -38; i < 44; i += 3) {
+          const x = i + rn() * 2,
+            z = s * (46 + rn() * 12),
+            h = 4 + rn() * 11;
+          for (let j = 0; j < 4; j++) {
+            const y = h * (0.08 + j * 0.19),
+              r = h * (0.25 - j * 0.038);
+            for (let a = 0; a < 4; a++) {
+              let u = a * Math.PI * 0.5 + 0.5;
+              let A = [x + Math.cos(u) * r, y, z + Math.sin(u) * r],
+                B = [x - Math.sin(u) * r, y, z + Math.cos(u) * r],
+                C = [x, y + h * 0.54, z];
+              face(
+                'snow_02',
+                j < 2 ? 0x425e57 : 0x92a09b,
+                [B, A, C, C],
+                [Math.cos(u), 0.4, Math.sin(u)],
+                [0, 0, 1, 0, 0.5, 1, 0.5, 1],
+              );
+            }
           }
         }
-      }
-      let x = 26 * s,
-        z = -47 * s;
-      for (let k = 0; k < 9; k++) {
-        let col = k % 2 ? 0xc2482c : 0xeeeeee;
-        for (let j of [-1, 1]) {
-          box(x + j * 1.45, k * 3, z, 0.23, 3, 0.23, col);
-          beam([x + j * 1.45, k * 3, z], [x - j * 1.45, (k + 1) * 3, z], 0.135, col);
+        let x = 26 * s,
+          z = -47 * s;
+        for (let k = 0; k < 9; k++) {
+          let col = k % 2 ? 0xc2482c : 0xeeeeee;
+          for (let j of [-1, 1]) {
+            box(x + j * 1.45, k * 3, z, 0.23, 3, 0.23, col);
+            beam([x + j * 1.45, k * 3, z], [x - j * 1.45, (k + 1) * 3, z], 0.135, col);
+          }
+          box(x, k * 3, z, 3, 0.15, 0.17, col);
+          if (k > 5) box(x + 2.17, k * 3, z, 0.78, 2, 0.67, trim);
         }
-        box(x, k * 3, z, 3, 0.15, 0.17, col);
-        if (k > 5) box(x + 2.17, k * 3, z, 0.78, 2, 0.67, trim);
+        box(x, 27, z, 0.16, 5, 0.16, dark);
+        box(x, 32, z, 0.33, 0.39, 0.33, 0xf01904, '', 1, 2);
       }
-      box(x, 27, z, 0.16, 5, 0.16, dark);
-      box(x, 32, z, 0.33, 0.39, 0.33, 0xf01904, '', 1, 2);
     }
   }
-  for (const [tex, b] of batches) {
+  for (const [keyName, b] of batches) {
+    const ferry = keyName.startsWith('boat'),
+      tex = ferry ? keyName.slice(4) : keyName;
     let geo = new T.BufferGeometry();
     for (let [key, attr, num] of [
       ['position', b.v, 3],
@@ -579,19 +681,56 @@ export function terrain(scene, name) {
       geo.setAttribute(key, new T.Float32BufferAttribute(attr, num));
     geo.setIndex(b.ix);
     geo.computeBoundingSphere();
+    const glass = tex === 'glass';
+    const painted = !tex && quay;
     const mat = new T.ShaderMaterial({
-      uniforms: { albedo: { value: tex === 'sign' ? atlas : tex ? photo(tex) : null }, hazeColor: hue },
+      uniforms: {
+        albedo: {
+          value: glass
+            ? photo('quay')
+            : painted
+              ? photo('concrete_wall_007')
+              : tex === 'sign'
+                ? atlas
+                : tex
+                  ? photo(tex)
+                  : null,
+        },
+        hazeColor: hue,
+      },
       vertexShader: vertex,
       fragmentShader: `varying vec3 vTint;varying vec2 vUv;varying vec3 wp;uniform sampler2D albedo;uniform vec3 hazeColor;
    ${haze}
    void main(){vec3 c=vTint;
-    ${tex ? (tex === 'rusty_painted_metal' ? 'vec3 paint=texture2D(albedo,vUv).rgb;c*=.16+paint.r*.64+paint.g*.35;' : 'c*=texture2D(albedo,vUv).rgb;') : ''}
+    ${
+      glass
+        ? `
+     vec3 ray=normalize(wp-cameraPosition);
+     vec2 a=vec2(vUv.x+.18*(ray.x+ray.z),vUv.y+.11*ray.y);
+     vec3 facade=texture2D(albedo,fract(a*.71)*.49+vec2(.005,.004)).rgb;
+     vec3 street=texture2D(albedo,fract(vec2(1.-a.x,a.y))*.49+vec2(.503,.504)).rgb;
+     float rim=pow(clamp(1.-abs(ray.y),0.,1.),3.);
+     c=c*(.32+facade*1.02)+street*.49*rim+vec3(.1,.14,.18)*max(0.,-ray.y);
+    `
+        : painted
+          ? `
+     vec2 weatherUV=(wp.xz+vec2(.83,1.12)*wp.y)*vec2(.42,.16);
+     float patina=texture2D(albedo,weatherUV).r;
+     c*=.49+.85*patina;
+     c*=.7+.3*smoothstep(.03,1.15,wp.y);
+     `
+          : tex
+            ? tex === 'rusty_painted_metal'
+              ? 'vec3 paint=texture2D(albedo,vUv).rgb;c*=.16+paint.r*.64+paint.g*.35;'
+              : 'c*=texture2D(albedo,vUv).rgb;'
+            : ''
+    }
     gl_FragColor=vec4(fog(c,wp),1.);
    }`,
     });
     const obj = new T.Mesh(geo, mat);
     obj.renderOrder = tex === 'sign' ? 1 : 0;
-    scene.add(obj);
+    (ferry ? floor.userData.crossing.boat : scene).add(obj);
   }
   if (lights.length) {
     let geo = new T.BufferGeometry();

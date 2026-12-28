@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 
-const base = process.argv[2] || 'https://cow-mobile.tituspainework.workers.dev';
+const base =
+  process.argv.slice(2).find((arg) => !arg.startsWith('--')) ||
+  'https://cow-mobile.tituspainework.workers.dev';
+const crossing = process.argv.includes('--crossing');
 const room = 'T' + Math.random().toString(36).slice(2, 8).toUpperCase();
 const health = await fetch(base + '/api/health');
 assert.equal(health.status, 200);
 const status = await health.json();
 console.log('Server', status.version, status.voice);
-const url = base.replace(/^http/, 'ws') + '/api/match?room=' + room + '&map=harbor';
+const url =
+  base.replace(/^http/, 'ws') +
+  '/api/match?room=' +
+  room +
+  (crossing ? '&map=crossing&rule=crossing' : '&map=harbor&rule=engagement');
 const clients = [];
 async function until(test, why, ms = 15000) {
   const deadline = Date.now() + ms;
@@ -28,6 +35,7 @@ async function client(name, resume) {
     const m = JSON.parse(e.data);
     if (m.type === 'hello') c.send({ type: 'join', name, weapon: 'VELA', resume });
     if (m.type === 'welcome') {
+      c.map = m.room;
       c.id = m.id;
       c.resume = m.resume;
       c.resumed = m.resumed;
@@ -51,6 +59,8 @@ try {
     'Shared snapshot missing',
   );
   assert.notEqual(a.self().team, b.self().team);
+  assert.equal(a.map, crossing ? 'crossing' : 'harbor');
+  assert.equal(b.state.rule, crossing ? 'crossing' : 'engagement');
   assert.ok(a.resume && b.resume && a.resume !== b.resume);
   assert.ok(!JSON.stringify(b.state).includes(a.resume));
   console.log('Shared room and opposing teams verified');

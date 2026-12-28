@@ -1,4 +1,4 @@
-export const VERSION = '0.2.2';
+export const VERSION = '0.3.0';
 export const TICK = 1 / 20,
   LIMIT = 41,
   RADIUS = 0.39,
@@ -38,7 +38,48 @@ export const WEAPONS = {
 // All visual and simulation geometry uses the same [x,z,width,depth,height,kind] footprints.
 // Opposite approaches are rotated 180 degrees. A covered exit and a longer outer
 // lane on each side make it possible to leave spawn even under pressure.
+export const CROSSING = [
+  { x: -29, z: 0, radius: 5, name: 'Backup power', weight: 1 },
+  { x: 0, z: 0, radius: 5, name: 'Ticket hall', weight: 1.5 },
+  { x: 31, z: 0, radius: 5, name: 'Ferry boarding', weight: 2 },
+];
+const STAGE = 100,
+  SHUTTER_HP = 145;
 export const MAPS = {
+  crossing: {
+    name: 'Last Crossing',
+    description: 'Storm-struck ferry terminal',
+    theme: 'rain',
+    blocks: [
+      // Hall. The two side shutters can be breached for the rest of a round.
+      [-10, 0, 0.45, 5, 3.5, 'shutter', 0],
+      [10, 0, 0.45, 5, 3.5, 'shutter', 1],
+      ...[-1, 1].flatMap((side) => [
+        [-10, side * 5.75, 0.55, 6.5, 4.4, 'wall'],
+        [10, side * 5.75, 0.55, 6.5, 4.4, 'wall'],
+        [-6.5, side * 9, 7, 0.55, 4.4, 'wall'],
+        [6.5, side * 9, 7, 0.55, 4.4, 'wall'],
+        [-5, side * 4.5, 4, 1.2, 1.14, 'barrier'],
+        [5, side * 4.5, 4, 1.2, 1.14, 'barrier'],
+        // Back-of-house buildings, ferry service equipment and loading lanes.
+        [-16.5, side * 17, 8, 10, 5.8, 'warehouse'],
+        [16.5, side * 17, 8, 10, 5.8, 'warehouse'],
+        [-35, side * 16, 7, 12, 4.7, 'warehouse'],
+        [36, side * 17, 3.6, 8, 2.9, 'container'],
+        [-26, side * 9, 5, 2.2, 1.15, 'barrier'],
+        [28, side * 9, 5, 2.2, 1.15, 'barrier'],
+        [-21, side * 4, 3.2, 3.2, 2.2, 'crate'],
+        [22, side * 4, 3.2, 3.2, 2.2, 'crate'],
+        [-6, side * 17, 3, 8, 2.9, 'container'],
+        [6, side * 17, 3, 8, 2.9, 'container'],
+        [-28, side * 25, 7, 3, 2.9, 'container'],
+        [27, side * 25, 7, 3, 2.9, 'container'],
+        [-10, side * 27, 7, 1.4, 2.2, 'wall'],
+        [10, side * 27, 7, 1.4, 2.2, 'wall'],
+        [0, side * 23, 3, 2, 1.15, 'barrier'],
+      ]),
+    ],
+  },
   harbor: {
     name: 'Harbor Nine',
     description: 'Rain-washed freight terminal',
@@ -108,6 +149,35 @@ export const MAPS = {
     ],
   },
 };
+// Collision, projectile tests, navigation and local prediction share one immutable
+// geometry per shutter mask. Match state contains hit points, never shared edits.
+const crossingMaps = Array.from({ length: 4 }, (_, mask) =>
+  mask === 0
+    ? MAPS.crossing
+    : {
+        ...MAPS.crossing,
+        blocks: MAPS.crossing.blocks.filter((b) => b[5] !== 'shutter' || !(mask & (1 << b[6]))),
+      },
+);
+export function matchMap(name, zone) {
+  if (name !== 'crossing') return MAPS[name];
+  const hp = zone?.shutters;
+  return crossingMaps[Number(hp?.[0] === 0) + 2 * Number(hp?.[1] === 0)];
+}
+function firstZone(crossing) {
+  const neutral = { owner: -1, contested: false };
+  return crossing
+    ? {
+        ...neutral,
+        ...CROSSING[0],
+        phase: 0,
+        remaining: STAGE,
+        held: [0, 0],
+        shutters: [SHUTTER_HP, SHUTTER_HP],
+        wins: [],
+      }
+    : neutral;
+}
 export const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 export const angle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const finite = (x, d = 0) => (typeof x === 'number' && Number.isFinite(x) ? x : d);
@@ -126,6 +196,7 @@ export function sanitizeInput(v = {}) {
     yaw: angle(finite(v.yaw)),
     pitch: clamp(finite(v.pitch), -1.15, 1.15),
     fire: v.fire === true,
+    fireTap: v.fireTap === true,
     aim: v.aim === true,
     sprint: v.sprint === true,
     crouch: v.crouch === true,
@@ -164,16 +235,17 @@ export function move(p, input, map, dt) {
   p.vy = p.vy || 0;
   p.slideLock = Math.max(0, (p.slideLock || 0) - dt);
   p.slide = Math.max(0, (p.slide || 0) - dt);
+  if (p.slide < 1e-7) p.slide = 0;
   if (input.crouch && !p.crouch && p.sprint && !p.slideLock && !p.y && Math.hypot(vx, vz) > 5) {
-    p.slide = 0.56;
+    p.slide = 0.55;
     p.slideLock = 1.35;
   }
-  if (input.jump && !p.jumpHeld && !p.y && !input.crouch) {
+  if (input.jump && !p.jumpHeld && !p.y) {
     p.vy = 4.25;
     p.slide = 0;
   }
   p.jumpHeld = input.jump;
-  p.crouch = input.crouch || p.slide > 0;
+  p.crouch = (input.crouch && !p.y && !p.vy) || p.slide > 0;
   p.aim = input.aim;
   p.sprint = !!(
     input.sprint &&
@@ -300,19 +372,19 @@ export function createMatch(
   return {
     mapName: validKey(MAPS, mapName) ? mapName : 'harbor',
     mode,
-    rule: rule === 'control' ? 'control' : 'engagement',
+    rule: mapName === 'crossing' ? 'crossing' : rule === 'control' ? 'control' : 'engagement',
     difficulty: validKey(DIFFICULTY, difficulty) ? difficulty : 'regular',
-    zone: { owner: -1, contested: false },
+    zone: firstZone(mapName === 'crossing'),
     botCount: clamp(Math.floor(finite(bots)), 0, 9),
     players: new Map(),
-    time: ROUND,
+    time: mapName === 'crossing' ? STAGE * CROSSING.length : ROUND,
     score: [0, 0],
     events: [],
     round: 1,
     tick: 0,
     finished: 0,
     botSerial: 0,
-    zoneClock: 0,
+    points: [0, 0],
   };
 }
 function teams(m, bots = true) {
@@ -350,13 +422,13 @@ export function addPlayer(m, id, name, weapon = 'VELA', bot = false, preferredTe
   return p;
 }
 function respawn(m, p) {
-  const map = MAPS[m.mapName],
+  const map = matchMap(m.mapName, m.zone),
     side = p.team ? -1 : 1;
   let best = -Infinity,
     x = 0,
     z = 36 * side;
   for (const s of SPAWNS) {
-    const pos = { x: s[0] * side, z: s[1] * side };
+    const pos = { x: m.rule === 'crossing' ? s[0] : s[0] * side, z: s[1] * side };
     if (blocked(pos.x, pos.z, map)) continue;
     let enemy = 65,
       ally = 9,
@@ -370,14 +442,19 @@ function respawn(m, p) {
         if (d < 39 && lineOfSight(q, pos, map)) threat += 42 - d;
       }
     }
-    const score = Math.min(enemy, 25) + ally * 1.6 - threat - Math.abs(pos.x) * 0.14 + Math.random() * 2;
+    const score =
+      Math.min(enemy, 25) +
+      ally * 1.6 -
+      threat -
+      Math.abs(pos.x - (m.zone.x || 0)) * (m.rule === 'crossing' ? 0.36 : 0.14) +
+      Math.random() * 2;
     if (score > best) {
       best = score;
       x = pos.x;
       z = pos.z;
     }
   }
-  const yaw = Math.atan2(x * 0.55, z);
+  const yaw = Math.atan2(m.rule === 'crossing' ? x - m.zone.x : x * 0.55, z);
   Object.assign(p, {
     x,
     z,
@@ -408,6 +485,9 @@ function respawn(m, p) {
     history: [],
     lastShot: -1000,
     intent: null,
+    bufferedShot: null,
+    shotSeq: 0,
+    held: p.held || 0,
   });
   if (p.bot)
     p.mind = {
@@ -529,6 +609,10 @@ export function routeTo(start, goal, map) {
 }
 function patrol(m, p, brain, map) {
   const side = p.team ? -1 : 1;
+  if (m.rule === 'crossing') {
+    const a = brain.phase + brain.lane * 2.09;
+    return { x: m.zone.x + Math.cos(a) * 2.4, z: m.zone.z + Math.sin(a) * 2.4 };
+  }
   if (m.rule === 'control') {
     const a = brain.phase + brain.search * 0.79;
     return { x: Math.cos(a) * 2.05, z: Math.sin(a) * 2.05 };
@@ -608,7 +692,15 @@ function botInput(m, p, map, dt) {
   }
   const target = m.players.get(brain.target);
   const t = m.tick * TICK + brain.phase;
-  if (target && target.hp > 0 && !target.protect && !target.disconnected && lineOfSight(p, target, map)) {
+  const push = m.rule === 'crossing' && dist(p, m.zone) > 7 && brain.lane !== 2;
+  if (
+    target &&
+    target.hp > 0 &&
+    !target.protect &&
+    !target.disconnected &&
+    (!push || dist(p, target) < 14) &&
+    lineOfSight(p, target, map)
+  ) {
     const d = dist(p, target),
       error = (0.25 + 0.018 * d) * level.scatter * (0.81 + p.ai * 0.33);
     const offset = 0.84 * Math.sin(t * 3.7) + 0.55 * Math.cos(t * 5.6 + 1);
@@ -635,12 +727,38 @@ function botInput(m, p, map, dt) {
       reload: !p.ammo,
     });
   }
-  const hunt = brain.remember > 0 && brain.lastSeen;
+  // A sealed shutter on the direct route is a destructible obstacle. Bots
+  // can also take either open entrance when approaching from north or south.
+  if (m.rule === 'crossing' && m.zone.phase > 0 && dist(p, m.zone) > 6) {
+    const yaw = bearing(p, m.zone),
+      dx = -Math.sin(yaw),
+      dz = -Math.cos(yaw);
+    const obstruction = sightDistance(p.x, eye(p), p.z, dx, 0, dz, map, dist(p, m.zone));
+    for (const door of MAPS.crossing.blocks.slice(0, 2)) {
+      if (!m.zone.shutters[door[6]] || obstruction >= dist(p, m.zone) || obstruction > 27) continue;
+      if (Math.abs(rayBox(p.x, p.z, dx, dz, door) - obstruction) > 1e-5) continue;
+      const goal = Math.atan2(p.x - door[0], p.z - door[1]);
+      const view = angle(p.yaw + clamp(angle(goal - p.yaw), -dt * 4.3, dt * 4.3));
+      return sanitizeInput({
+        yaw: view,
+        pitch: 0,
+        aim: true,
+        fire: Math.abs(angle(view - goal)) < 0.035,
+        reload: !p.ammo,
+      });
+    }
+  }
+  const hunt =
+    !push &&
+    brain.remember > 0 &&
+    brain.lastSeen &&
+    (m.rule !== 'crossing' || dist(brain.lastSeen, m.zone) < 12) &&
+    brain.lastSeen;
   const goal = hunt || brain.waypoint || (brain.waypoint = patrol(m, p, brain, map));
   const close = dist(p, goal) < 1;
   if (close) {
     if (hunt) brain.remember = 0;
-    else if (m.rule === 'control')
+    else if (m.rule === 'control' || m.rule === 'crossing')
       return sanitizeInput({ yaw: angle(p.yaw + dt * 0.8), reload: p.ammo < WEAPONS[p.weapon].mag * 0.6 });
     else {
       brain.search++;
@@ -694,8 +812,8 @@ function positionAt(q, rewind) {
 // Intersect the ray with three vertical body regions. The first entry into
 // the silhouette wins, even when an edge of cover is in front of its center.
 const regions = [
-  [1.56, 1.87, 0.18],
-  [0.79, 1.56, 0.33],
+  [1.695, 1.87, 0.155],
+  [0.79, 1.695, 0.31],
   [0.05, 0.79, 0.245],
 ];
 function bodyHit(p, q, dx, dz, y, slope, max) {
@@ -773,13 +891,31 @@ function shoot(m, p, map) {
     distance: nearest,
     hit: victim?.id || null,
     weapon: p.weapon,
-    seq: p.seq,
+    seq: p.shotSeq,
     headshot: !!contact?.headshot,
     damage: 0,
     surface: victim ? 'player' : nearest >= range ? 'air' : y + slope * nearest < 0.01 ? 'ground' : 'wall',
   };
   m.events.push(e);
-  if (!victim) return;
+  if (!victim) {
+    if (m.rule === 'crossing' && e.surface === 'wall') {
+      for (let index = 0; index < 2; index++) {
+        const door = MAPS.crossing.blocks[index];
+        if (!m.zone.shutters[index] || Math.abs(rayBox(p.x, p.z, dx, dz, door, 0, y, slope) - nearest) > 1e-6)
+          continue;
+        e.surface = 'shutter';
+        e.shutter = index;
+        m.zone.shutters[index] = Math.max(0, m.zone.shutters[index] - w.damage);
+        e.shutterHp = m.zone.shutters[index];
+        if (!e.shutterHp) {
+          m.events.push({ type: 'breach', index, x: door[0], z: door[1], id: p.id, team: p.team });
+          for (const bot of m.players.values()) if (bot.bot) bot.mind.routeAt = 0;
+        }
+        break;
+      }
+    }
+    return;
+  }
   const falloff = 1 - clamp((nearest - w.falloff) / (w.range - w.falloff), 0, 1) * 0.38;
   const factor = p.bot ? DIFFICULTY[m.difficulty].damage : 1;
   const damage = Math.round(
@@ -792,7 +928,8 @@ function shoot(m, p, map) {
   victim.hp -= e.damage;
   victim.regen = 5;
   if (victim.hp <= 0) {
-    victim.dead = 3;
+    victim.dead = 3 - 0.4 * (m.zone.wins?.filter((team) => team === victim.team).length || 0);
+    victim.bufferedShot = null;
     victim.deaths++;
     p.kills++;
     if (m.rule === 'engagement') m.score[p.team]++;
@@ -813,19 +950,44 @@ function roundEnd(m) {
   m.events.push({ type: 'finish', winner: m.score[0] === m.score[1] ? -1 : m.score[0] > m.score[1] ? 0 : 1 });
 }
 function zoneControl(m, dt) {
-  const held = [0, 0];
-  for (const p of m.players.values())
-    if (p.hp > 0 && !p.disconnected && p.x * p.x + p.z * p.z < 30.25) held[p.team]++;
-  m.zone.contested = held[0] > 0 && held[1] > 0;
-  m.zone.owner = m.zone.contested || !held.some(Boolean) ? -1 : held[0] > 0 ? 0 : 1;
-  m.zoneClock += dt;
-  if (m.zoneClock >= 1 - 1e-8) {
-    m.zoneClock -= 1;
-    if (m.zone.owner >= 0) m.score[m.zone.owner]++;
+  const zone = m.zone,
+    active = [],
+    held = [0, 0];
+  for (const p of m.players.values()) {
+    if (p.hp <= 0 || p.disconnected) continue;
+    if (Math.hypot(p.x - (zone.x || 0), p.z - (zone.z || 0)) >= (zone.radius || 5.5)) continue;
+    held[p.team]++;
+    active.push(p);
   }
+  zone.contested = held[0] > 0 && held[1] > 0;
+  zone.owner = zone.contested || !held.some(Boolean) ? -1 : held[0] > 0 ? 0 : 1;
+  const team = zone.owner;
+  if (team >= 0) {
+    for (const p of active) p.held += dt;
+    m.points[team] += dt * (zone.weight || 1);
+    m.score[team] = Math.floor(m.points[team] + 1e-7);
+    if (zone.held) zone.held[team] += dt;
+  }
+  if (m.rule !== 'crossing') return;
+  zone.remaining = Math.max(0, zone.remaining - dt);
+  if (zone.remaining > 1e-7) return;
+  const delta = zone.held[0] - zone.held[1],
+    winner = Math.abs(delta) < 1e-7 ? -1 : delta > 0 ? 0 : 1;
+  zone.wins.push(winner);
+  if (zone.phase + 1 === CROSSING.length) {
+    zone.remaining = 0;
+    return;
+  }
+  zone.phase++;
+  Object.assign(zone, CROSSING[zone.phase], { held: [0, 0], remaining: STAGE, owner: -1, contested: false });
+  m.events.push({ type: 'phase', phase: zone.phase, winner, x: zone.x, z: zone.z, name: zone.name });
+  for (const p of m.players.values())
+    if (p.bot) {
+      Object.assign(p.mind, { waypoint: null, route: [], routeAt: 0, target: null, remember: 0 });
+    }
 }
 export function advance(m, dt = TICK) {
-  const map = MAPS[m.mapName];
+  const map = matchMap(m.mapName, m.zone);
   m.tick++;
   m.events = [];
   if (m.finished > 0) {
@@ -833,24 +995,21 @@ export function advance(m, dt = TICK) {
     if (m.finished < 1e-7) {
       m.finished = 0;
       m.round++;
-      m.time = ROUND;
+      m.time = m.rule === 'crossing' ? STAGE * CROSSING.length : ROUND;
       m.score = [0, 0];
-      m.zoneClock = 0;
-      m.zone = { owner: -1, contested: false };
+      m.points = [0, 0];
+      m.zone = firstZone(m.rule === 'crossing');
       for (const p of m.players.values()) {
         p.kills = 0;
         p.deaths = 0;
+        p.held = 0;
         respawn(m, p);
       }
     }
     return;
   }
   m.time = Math.max(0, m.time - dt);
-  if (m.time < 1e-7) {
-    m.time = 0;
-    roundEnd(m);
-    return;
-  }
+  if (m.time < 1e-7) m.time = 0;
   // Snapshot everyone before motion, then resolve shots from the same time slice.
   for (const p of m.players.values()) {
     if (p.hp <= 0) {
@@ -885,6 +1044,10 @@ export function advance(m, dt = TICK) {
       : m.tick - p.lastInput > 7 || p.disconnected
         ? sanitizeInput({ yaw: p.yaw, pitch: p.pitch })
         : p.input;
+    // Never extrapolate a stale trigger into another shot. A real press may
+    // arrive one sample early due to the independently phased 20 Hz clocks.
+    if (!p.bot && i.fire && m.tick - p.lastInput > 1) i = { ...i, fire: false };
+    const tap = p.intent?.tap;
     if (p.intent && !p.disconnected) {
       i = {
         ...i,
@@ -896,7 +1059,14 @@ export function advance(m, dt = TICK) {
     p.intent = null;
     move(p, i, map, dt);
     if ((i.reload || !p.ammo) && p.ammo < w.mag && !p.reloading) p.reloading = w.reload;
-    p.trigger = i.fire && p.ammo > 0 && p.cooldown <= 1e-7 && !p.reloading;
+    if (!p.ammo || p.reloading || p.disconnected) p.bufferedShot = null;
+    else if (tap && p.cooldown > 1e-7 && p.cooldown <= TICK + 1e-7) p.bufferedShot = { seq: tap };
+    p.trigger =
+      (i.fire || !!p.bufferedShot) && p.ammo > 0 && p.cooldown <= 1e-7 && !p.reloading && !p.disconnected;
+    if (p.trigger) {
+      p.shotSeq = p.bufferedShot?.seq || tap || p.seq;
+      p.bufferedShot = null;
+    }
     if (p.trigger) p.protect = 0;
   }
   for (const p of m.players.values()) {
@@ -904,8 +1074,9 @@ export function advance(m, dt = TICK) {
     if (p.trigger) shoot(m, p, map);
     p.trigger = false;
   }
-  if (m.rule === 'control') zoneControl(m, dt);
-  if (Math.max(...m.score) >= (m.rule === 'control' ? 60 : 30)) roundEnd(m);
+  if (m.rule !== 'engagement') zoneControl(m, dt);
+  if (!m.time || (m.rule !== 'crossing' && Math.max(...m.score) >= (m.rule === 'control' ? 60 : 30)))
+    roundEnd(m);
 }
 export function applyInput(m, p, v) {
   const i = sanitizeInput(v);
@@ -914,6 +1085,7 @@ export function applyInput(m, p, v) {
   if (i.fire || i.jump || i.reload) {
     const hold = p.intent || (p.intent = { fire: false, jump: false, reload: false });
     hold.fire ||= i.fire;
+    if (i.fire && (i.fireTap || v.fireTap === undefined || !p.input.fire)) hold.tap = i.seq;
     hold.jump ||= i.jump;
     hold.reload ||= i.reload;
   }
@@ -929,7 +1101,16 @@ export function snapshot(m) {
     tick: m.tick,
     time: round3(m.time),
     score: [...m.score],
-    zone: { ...m.zone },
+    zone:
+      m.rule === 'crossing'
+        ? {
+            ...m.zone,
+            held: m.zone.held.map(round3),
+            remaining: round3(m.zone.remaining),
+            shutters: [...m.zone.shutters],
+            wins: [...m.zone.wins],
+          }
+        : { ...m.zone },
     rule: m.rule,
     round: m.round,
     finished: round3(m.finished),
@@ -948,6 +1129,7 @@ export function snapshot(m) {
       hp: Math.ceil(p.hp),
       ammo: p.ammo,
       kills: p.kills,
+      held: round3(p.held),
       deaths: p.deaths,
       team: p.team,
       bot: p.bot,

@@ -14,6 +14,7 @@ const relayOnly = localRelay || process.argv.includes('--relay');
 const nodeWs = process.argv.includes('--node-ws');
 // --radio blocks all ICE candidates to exercise the match WebSocket fallback.
 const radio = process.argv.includes('--radio');
+const crossing = process.argv.includes('--crossing');
 assert.ok(!radio || !relayOnly, 'Use --radio separately from --relay or --local-relay');
 let relay, key;
 if (localRelay) {
@@ -30,6 +31,10 @@ if (localRelay) {
 }
 const room = 'QA' + Math.random().toString(36).slice(2, 9).toUpperCase();
 const code = await readFile(new URL('../src/voice.mjs', import.meta.url), 'utf8');
+// Node WebSocket mode tests local client code against a remote match endpoint.
+// Chromium may load worklets outside Playwright's page route interception.
+const fixture =
+  nodeWs && radio ? await readFile(new URL('../public/radio-capture.js', import.meta.url), 'utf8') : null;
 const browsers = [];
 async function createClient(name) {
   const browser = await chromium.launch({
@@ -74,12 +79,24 @@ async function createClient(name) {
   await page.goto(target.origin + '/api/health');
   await page.setContent('<button id="mic">OFF</button><div id="label"></div>');
   await page.evaluate(
-    async ({ room, name, relayOnly, key, radio }) => {
+    async ({ room, name, relayOnly, key, radio, crossing, fixture }) => {
       const { createTransport } = await import('/__voice.js');
       window.media = [];
       window.rounds = [];
       window.sockets = [];
       if (radio) {
+        if (fixture) {
+          const add = Worklet.prototype.addModule;
+          Worklet.prototype.addModule = async function (url, options) {
+            if (url !== '/radio-capture.js') return add.call(this, url, options);
+            const local = URL.createObjectURL(new Blob([fixture], { type: 'application/javascript' }));
+            try {
+              return await add.call(this, local, options);
+            } finally {
+              URL.revokeObjectURL(local);
+            }
+          };
+        }
         const start = AudioBufferSourceNode.prototype.start;
         // Count only fresh, non-silent 60 ms decoded voice buffers in a running
         // context. Replacing the stats object isolates each rejoin from old frames.
@@ -144,9 +161,15 @@ async function createClient(name) {
         onPing: (ms) => (window.ping = ms),
         onNetwork: (text) => (window.net = text),
       });
-      window.testClient.start({ room, map: 'harbor', rule: 'engagement', name, weapon: 'VELA' });
+      window.testClient.start({
+        room,
+        map: crossing ? 'crossing' : 'harbor',
+        rule: crossing ? 'crossing' : 'engagement',
+        name,
+        weapon: 'VELA',
+      });
     },
-    { room, name, relayOnly, key, radio },
+    { room, name, relayOnly, key, radio, crossing, fixture },
   );
   return page;
 }
@@ -161,6 +184,9 @@ async function beginCheck() {
   );
 }
 async function receiveAudio(page) {
+  await page.waitForFunction(() => document.querySelector('#label').textContent.includes('RECEIVING'), null, {
+    timeout: 18000,
+  });
   if (radio) {
     await page.waitForFunction(() => window.radioStats.finished >= 4, null, { timeout: 14000 });
     const info = await page.evaluate(() => ({
@@ -213,6 +239,22 @@ try {
   await Promise.all(clients.map((page) => page.locator('#mic').click()));
   console.log('Two-way microphone audio', await Promise.all(clients.map(receiveAudio)));
   const [a, b] = clients;
+  const bid = await b.evaluate(() => window.rounds.at(-1).id);
+  await a.evaluate((pid) => window.testClient.setMuted(pid, true), bid);
+  const muted = await a.evaluate(
+    (pid) =>
+      window.testClient.isMuted(pid) &&
+      document.querySelector('#label').textContent.includes('MUTED') &&
+      [...document.querySelectorAll('audio')].every((el) => el.muted),
+    bid,
+  );
+  assert.ok(muted, 'Peer mute not applied');
+  await beginCheck();
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  if (radio) assert.equal(await a.evaluate(() => window.radioStats.scheduled), 0);
+  await a.evaluate((pid) => window.testClient.setMuted(pid, false), bid);
+  await receiveAudio(a);
+  console.log('Per-player mute and resumed reception verified');
   await a.locator('#mic').click();
   if (radio) {
     await b.waitForFunction(() => window.state.players.filter((p) => !p.bot && p.voice).length === 1);

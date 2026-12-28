@@ -2,7 +2,7 @@ import { World } from './world.mjs';
 import { preload } from './terrain.mjs';
 import { createTransport } from './voice.mjs';
 import { createSound } from './sound.mjs';
-import { MAPS, WEAPONS, VERSION, TICK, move, angle, clamp, lineOfSight } from './sim.mjs';
+import { MAPS, WEAPONS, VERSION, TICK, move, angle, clamp, lineOfSight, matchMap } from './sim.mjs';
 const $ = (id) => document.getElementById(id),
   setText = (id, value) => {
     const el = $(id);
@@ -29,15 +29,17 @@ let prefs = {
   sfx: get('sfx', true),
   invert: get('invert', false),
   assist: get('assist', true),
-  stats: get('stats', true),
+  stats: get('stats', false),
 };
 const audio = createSound();
 const frameHistory = new Float32Array(600);
 let frameN = 0;
 let world,
   mode = 'online',
-  mapName = 'harbor',
-  rule = 'engagement',
+  mapName = 'crossing',
+  rule = 'crossing',
+  layout = MAPS.crossing,
+  tutorialEnds = 0,
   weapon = 'VELA',
   running = false,
   paused = false,
@@ -103,8 +105,20 @@ $('gyro').checked = prefs.invert;
 setText('build', 'COW MOBILE   /   ' + VERSION);
 let urlParams = new URLSearchParams(location.search);
 if (/^[A-Z0-9]{4,10}$/.test(urlParams.get('room') || '')) $('room').value = urlParams.get('room');
-if (['control', 'engagement'].includes(urlParams.get('rule'))) $('rules').value = urlParams.get('rule');
+if (['control', 'engagement', 'crossing'].includes(urlParams.get('rule')))
+  $('rules').value = urlParams.get('rule');
 if (Object.hasOwn(MAPS, urlParams.get('map'))) $('arena').value = urlParams.get('map');
+else if ($('rules').value !== 'crossing') $('arena').value = 'harbor';
+function syncMode(from) {
+  if (from === 'rules') {
+    if ($('rules').value === 'crossing') $('arena').value = 'crossing';
+    else if ($('arena').value === 'crossing') $('arena').value = 'harbor';
+  } else {
+    if ($('arena').value === 'crossing') $('rules').value = 'crossing';
+    else if ($('rules').value === 'crossing') $('rules').value = 'engagement';
+  }
+}
+syncMode('arena');
 if (Object.hasOwn(WEAPONS, get('weapon', 'VELA'))) $('kit').value = get('weapon', 'VELA');
 $('difficulty').value = get('difficulty', 'regular');
 function menuChange() {
@@ -119,7 +133,14 @@ function menuChange() {
   show('practiceFields', mode !== 'online');
   const pub = roomCode() === 'PUBLIC';
   setText('newRoom', pub ? 'New' : 'Public');
-  setText('rulesDetail', rule === 'control' ? 'Hold the center · First to 60' : 'First to 30 eliminations');
+  setText(
+    'rulesDetail',
+    rule === 'crossing'
+      ? 'Hold each zone · 100s per stage · Final stage scores double'
+      : rule === 'control'
+        ? 'Hold the center · First to 60'
+        : 'First to 30 eliminations',
+  );
   setText(
     'squad',
     mode === 'offline'
@@ -139,7 +160,11 @@ for (let b of document.querySelectorAll('[data-mode]'))
     mode = b.dataset.mode;
     menuChange();
   };
-for (let k of ['arena', 'rules', 'kit', 'difficulty']) $(k).onchange = menuChange;
+for (let k of ['arena', 'rules', 'kit', 'difficulty'])
+  $(k).onchange = () => {
+    syncMode(k);
+    menuChange();
+  };
 $('room').onfocus = () => $('room').select();
 $('room').oninput = menuChange;
 $('newRoom').onclick = () => {
@@ -252,6 +277,10 @@ function start() {
   lastTick = -1;
   netAt = performance.now();
   roundState = null;
+  layout = matchMap(mapName);
+  show('firstMove', false);
+  show('objective', false);
+  tutorialEnds = 0;
   players = [];
   me = predicted = null;
   resetInput();
@@ -274,7 +303,14 @@ function start() {
   show('deployScreen');
   frameN = 0;
   setText('approach', MAPS[mapName].name);
-  setText('target', rule === 'control' ? 'Secure the sector' : 'Team engagement');
+  setText(
+    'target',
+    rule === 'crossing'
+      ? 'Hold the marked zone'
+      : rule === 'control'
+        ? 'Secure the sector'
+        : 'Team engagement',
+  );
   setText('progress', 'Preparing map');
   show('pausePanel', false);
   show('perf', prefs.stats);
@@ -287,7 +323,10 @@ function start() {
   feed = [];
   renderFeed();
   setText('confirm', '');
-  setText('matchMode', rule === 'control' ? 'SECTOR CONTROL' : 'TEAM ENGAGEMENT');
+  setText(
+    'matchMode',
+    rule === 'crossing' ? 'MOVING FRONT' : rule === 'control' ? 'SECTOR CONTROL' : 'TEAM ENGAGEMENT',
+  );
   setText('zoneStatus', '');
   $('tags').replaceChildren();
   show('desktopHint', true);
@@ -384,7 +423,15 @@ function receive(s) {
   netAt = now;
   roundState = s;
   players = s.players;
+  layout = matchMap(mapName, s.zone);
   world.zoneState(s.zone);
+  if (rule === 'crossing') {
+    const z = s.zone;
+    setText('matchMode', 'STAGE ' + (z.phase + 1) + ' / 3');
+    const state = z.contested ? 'Contested' : z.owner === 0 ? 'Cobalt' : z.owner === 1 ? 'Ember' : 'Secure';
+    setText('zoneStatus', state + ' · ' + z.name + ' · ' + Math.ceil(z.remaining) + 's · ×' + z.weight);
+    $('objective').dataset.owner = z.contested ? 'both' : String(z.owner);
+  } else $('objective').dataset.owner = '-1';
   if (s.rule === 'control')
     setText(
       'zoneStatus',
@@ -400,6 +447,10 @@ function receive(s) {
   if (!me) return;
   if (!prev) {
     show('deployScreen', false);
+    if (matchMedia('(pointer: coarse)').matches && !get('touchGuide3', false)) {
+      show('firstMove');
+      tutorialEnds = now + 6700;
+    }
     frames = 0;
     last = fpsAt = now;
   }
@@ -423,7 +474,7 @@ function receive(s) {
   }
   pending = pending.filter((x) => x.seq > me.seq).slice(-8);
   let next = { ...me };
-  for (let x of pending) move(next, x, MAPS[mapName], TICK);
+  for (let x of pending) move(next, x, layout, TICK);
   if (!predicted || Math.hypot(predicted.x - next.x, predicted.z - next.z) > 1.5 || me.hp <= 0)
     predicted = next;
   else {
@@ -450,6 +501,11 @@ function receive(s) {
       if (predictedShot) localShots.shift();
       world.applyEvent(e, id, prefs.reduced, !predictedShot);
       if (!predictedShot) audio.shot(e, me, mine);
+      audio.contact(e, me);
+      if (mine && e.surface === 'shutter' && e.shutterHp > 0) {
+        hitTime = now + 675;
+        setText('confirm', 'SHUTTER   /   ' + e.shutterHp + ' HP');
+      }
       if (mine && e.hit) {
         hitUntil = now + 145;
         audio.hit(false);
@@ -459,6 +515,14 @@ function receive(s) {
         const theta = Math.atan2(e.x - me.x, me.z - e.z) + inp.yaw;
         $('bearing').style.transform = 'rotate(' + theta + 'rad)';
       }
+    } else if (e.type === 'breach' || e.type === 'phase') {
+      hitTime = now + 1950;
+      setText(
+        'confirm',
+        e.type === 'breach'
+          ? (e.index ? 'EAST' : 'WEST') + ' SHUTTER OPEN'
+          : 'MOVE TO ' + e.name.toUpperCase(),
+      );
     } else if (e.type === 'kill') {
       feed.push({ text: e.by + '  ›  ' + e.name, until: now + 3700 });
       if (feed.length > 4) feed.shift();
@@ -533,15 +597,28 @@ function miniMap(now) {
   c.strokeStyle = '#91a49b70';
   c.strokeRect(1, 1, w - 2, h - 2);
   c.fillStyle = '#75857f8f';
-  for (const [x, z, a, b] of MAPS[mapName].blocks) {
+  for (const [x, z, a, b] of layout.blocks) {
     let [u, v] = xy(x - a / 2, z - b / 2);
     c.fillRect(u, v, a * s, b * s);
   }
-  if (rule === 'control') {
+  if (rule === 'control' || rule === 'crossing') {
+    const z = roundState.zone;
+    const [u, v] = xy(z.x || 0, z.z || 0);
     c.beginPath();
-    c.arc(w / 2, h / 2, 5.5 * s, 0, Math.PI * 2);
-    c.strokeStyle = '#d5e89b';
+    c.arc(u, v, (z.radius || 5.5) * s, 0, Math.PI * 2);
+    c.strokeStyle = z.owner === 0 ? '#86d9ff' : z.owner === 1 ? '#ff8d68' : '#ffd67a';
+    c.lineWidth = 3.2;
     c.stroke();
+    c.fillStyle = c.strokeStyle + '55';
+    c.fill();
+    c.lineWidth = 1;
+    if (rule === 'crossing')
+      for (let i = 0; i < 2; i++)
+        if (z.shutters[i] > 0) {
+          const [x, y] = xy(i ? 10 : -10, 0);
+          c.fillStyle = '#ffa44b';
+          c.fillRect(x - 2.5, y - 6, 5, 12);
+        }
   }
   for (let p of players) {
     if (p.team !== me.team || p.hp <= 0 || p.id === id) continue;
@@ -582,30 +659,65 @@ function renderFeed() {
   );
 }
 function renderScore() {
-  const ls = $('scoreList');
-  ls.replaceChildren();
-  let header = document.createElement('div');
-  header.className = 'scoreRow';
-  for (let x of ['OPERATOR', 'KILLS', 'DOWN']) {
-    let t = document.createElement('span');
-    t.textContent = x;
-    header.append(t);
-  }
-  ls.append(header);
-  for (let p of [...players].sort((a, b) => b.kills - a.kills)) {
-    let d = document.createElement('div');
-    d.className = 'scoreRow';
-    for (let x of [
-      p.name + (p.id === id ? ' (YOU)' : p.bot ? ' · AI' : '') + ' / ' + (p.team ? 'EMB' : 'COB'),
-      String(p.kills),
-      String(p.deaths),
-    ]) {
-      let s = document.createElement('span');
-      s.textContent = x;
-      d.append(s);
+  const list = $('scoreList'),
+    voice = mode === 'online',
+    showHeld = rule !== 'engagement';
+  const header = ['OPERATOR', 'K', 'D'];
+  if (showHeld) header.push('HELD');
+  if (voice) header.push('VOICE');
+  list.style.setProperty(
+    '--cols',
+    'minmax(0,1fr) 22px 22px' + (showHeld ? ' 41px' : '') + (voice ? ' 68px' : ''),
+  );
+  if (!list.firstChild) {
+    const row = document.createElement('div');
+    row.className = 'scoreRow';
+    for (const title of header) {
+      const cell = document.createElement('span');
+      cell.textContent = title;
+      row.append(cell);
     }
-    ls.append(d);
+    list.append(row);
   }
+  // Keep nodes stable while a finger is down, including when kills change order.
+  const rows = new Map([...list.children].slice(1).map((row) => [row.dataset.id, row]));
+  for (const p of players) {
+    let row = rows.get(p.id);
+    if (!row) {
+      row = document.createElement('div');
+      row.className = 'scoreRow';
+      row.dataset.id = p.id;
+      for (let i = 0; i < header.length; i++) row.append(document.createElement('span'));
+      if (voice && !p.bot && p.id !== id && (roomCode() !== 'PUBLIC' || p.team === me?.team)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        const update = () => {
+          const value = transport.isMuted(p.id);
+          button.setAttribute('aria-pressed', String(value));
+          button.textContent = value ? 'Unmute' : 'Mute';
+          button.setAttribute('aria-label', button.textContent + ' ' + p.name);
+        };
+        button.onclick = () => {
+          transport.setMuted(p.id, !transport.isMuted(p.id));
+          update();
+        };
+        update();
+        row.lastChild.replaceWith(button);
+      }
+      list.append(row);
+    }
+    rows.delete(p.id);
+    const cells = [
+      p.name + (p.id === id ? ' (YOU)' : p.bot ? ' · AI' : p.disconnected ? ' · Away' : ''),
+      p.kills,
+      p.deaths,
+    ];
+    if (showHeld) cells.push(Math.floor(p.held || 0) + 's');
+    row.dataset.team = String(p.team);
+    for (let i = 0; i < cells.length; i++)
+      if (row.children[i].textContent !== String(cells[i])) row.children[i].textContent = cells[i];
+  }
+  for (const row of rows.values()) row.remove();
 }
 const closed = (k) => $(k).classList.contains('hidden');
 const active = () => running && gameActive && !paused && closed('scorePanel') && closed('settingsPanel');
@@ -662,24 +774,29 @@ $('resume').onclick = togglePause;
 $('leave').onclick = () => leave();
 $('scoreButton').onclick = () => {
   resetInput();
+  $('scoreList').replaceChildren();
   renderScore();
   show('scorePanel');
   document.exitPointerLock?.();
 };
 $('closeScore').onclick = () => show('scorePanel', false);
-function look(dx, dy, touching = false) {
+function look(dx, dy, touching = false, elapsedMs = 16) {
   if (!active() || me?.hp <= 0) return;
   let scale =
     (touching ? clamp(2.14 / Math.min(innerHeight, innerWidth), 0.0033, 0.0068) : 0.0025) *
     prefs.sensitivity *
     (inp.aim ? (weapon === 'TERN' ? 0.36 : 0.59) : 1) *
     (touching && prefs.assist ? assistScale : 1);
-  inp.yaw = angle(inp.yaw - dx * scale);
+  // A fast flick turns substantially farther; tiny tracking corrections retain 1:1 sensitivity.
+  const boost = touching ? clamp((Math.abs(dx) / clamp(elapsedMs, 5, 40) - 0.24) / 1.05, 0, 1) : 0;
+  inp.yaw = angle(inp.yaw - dx * scale * (1 + boost * (inp.aim ? 0.33 : 1.32)));
   inp.pitch = clamp(inp.pitch - dy * scale * (prefs.invert ? -1 : 1), -1.12, 1.12);
 }
 document.addEventListener('keydown', (e) => {
   if (!running) return;
-  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'KeyC', 'KeyR', 'Escape', 'Tab'].includes(e.code))
+  if (
+    ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'KeyC', 'KeyR', 'Escape', 'Tab'].includes(e.code)
+  )
     e.preventDefault();
   if (e.code === 'Escape' && !e.repeat) {
     togglePause();
@@ -805,12 +922,14 @@ pad.onpointerup =
     };
 function dragTarget(el, fire = false) {
   let pointer = null,
+    lastMotion = 0,
     x = 0,
     y = 0;
   el.onpointerdown = (e) => {
     e.preventDefault();
     if (pointer !== null || !active()) return;
     pointer = e.pointerId;
+    lastMotion = e.timeStamp;
     x = e.clientX;
     y = e.clientY;
     el.setPointerCapture(pointer);
@@ -818,7 +937,8 @@ function dragTarget(el, fire = false) {
   };
   el.onpointermove = (e) => {
     if (e.pointerId !== pointer) return;
-    look(e.clientX - x, e.clientY - y, true);
+    look(e.clientX - x, e.clientY - y, true, e.timeStamp - lastMotion);
+    lastMotion = e.timeStamp;
     x = e.clientX;
     y = e.clientY;
   };
@@ -852,6 +972,10 @@ function sample() {
   inp.x = x / l;
   inp.z = z / l;
   inp.jump = jumpTap || keys.has('Space');
+  if (inp.jump && inp.crouch) {
+    inp.crouch = false;
+    $('crouch').classList.remove('on');
+  }
   inp.sprint =
     (keys.has('ShiftLeft') || Math.hypot(touch.x, touch.z) > 0.92) &&
     inp.z > 0.35 &&
@@ -878,6 +1002,7 @@ function sendInput() {
     x: ok ? inp.x : 0,
     z: ok ? inp.z : 0,
     fire: ok && (inp.fire || fireTap),
+    fireTap: ok && fireTap,
     jump: ok && inp.jump,
     reload: ok && inp.reload,
     seq: ++seq,
@@ -897,6 +1022,12 @@ function markers(view) {
   function label(x, y, z, name, cls) {
     let pos = world.project(x, y, z);
     if (!pos) return;
+    if (
+      world.aimBlend > 0.4 &&
+      Math.hypot(pos.x * innerWidth * 0.5, pos.y * innerHeight * 0.5) <
+        Math.max(74, innerHeight * 0.18) + name.length * 2.7
+    )
+      return;
     let el = root.children[n++];
     if (!el) {
       el = document.createElement('div');
@@ -916,17 +1047,28 @@ function markers(view) {
       if (p.id === id || p.hp <= 0) continue;
       let ally = p.team === me.team,
         d = Math.hypot(p.x - view.x, p.z - view.z);
-      if (d > 52 || !lineOfSight(view, p, MAPS[mapName])) continue;
-      let y = 1.91 + p.y - (p.crouch ? 0.38 : 0);
-      let pt = world.project(p.x, y - 0.64, p.z);
+      const a = world.actors.get(p.id);
+      if (!a || !a.visible || d > 52 || !lineOfSight(view, p, layout)) continue;
+      const { x, z } = a.position,
+        y = 1.91 + a.position.y - 0.38 * a.userData.duck;
+      let pt = world.project(x, y - 0.64, z);
       if (!pt) continue;
       let centered = Math.hypot(pt.x * world.camera.aspect, pt.y) < 0.15 + Math.min(0.4, 0.65 / d);
       if (!ally && centered) assistScale = 0.68;
-      if (ally || centered || d < 13) label(p.x, y, p.z, ally ? '◆ ' + p.name : '◆', ally ? 'ally' : 'foe');
+      if (ally || centered || d < 13) label(x, y, z, ally ? '◆ ' + p.name : '◆', ally ? 'ally' : 'foe');
     }
-    if (rule === 'control' && Math.hypot(view.x, view.z) > 5.5)
-      label(0, 1.9, 0, '◆ ' + Math.round(Math.hypot(view.x, view.z)) + ' m', 'sector');
+    if (rule !== 'engagement' && !roundState.finished) {
+      const zone = roundState.zone,
+        dx = (zone.x || 0) - view.x,
+        dz = (zone.z || 0) - view.z,
+        d = Math.hypot(dx, dz),
+        inside = d < (zone.radius || 5.5);
+      setText('range', inside ? 'IN ZONE' : Math.ceil(d) + ' m');
+      show('direction', !inside);
+      $('direction').style.transform = 'rotate(' + (Math.atan2(dx, -dz) + inp.yaw) + 'rad)';
+    }
   }
+  show('objective', view.hp > 0 && rule !== 'engagement' && !roundState.finished);
   while (root.children.length > n) root.lastChild.remove();
 }
 function frame(now) {
@@ -948,10 +1090,16 @@ function frame(now) {
   sample();
   while (localShots.length && now - localShots[0] > Math.min(1100, 220 + ping * 1.3)) localShots.shift();
   if (inp.fire) feedback(now);
-  if (predicted && me.hp > 0 && active() && !roundState.finished) move(predicted, inp, MAPS[mapName], dt);
+  if (predicted && me.hp > 0 && active() && !roundState.finished) move(predicted, inp, layout, dt);
   const view = predicted || me;
   world.draw(dt, view, players, inp, true, prefs.reduced);
   audio.update(dt, view, inp, mapName, !paused);
+  audio.battle(view, players, rule === 'crossing' ? roundState.zone : null);
+  if (tutorialEnds && (now > tutorialEnds || inp.fire || inp.aim || view.hp < 100)) {
+    tutorialEnds = 0;
+    show('firstMove', false);
+    set('touchGuide3', true);
+  }
   show('cross', me.hp > 0 && !me.reloading && world.aimBlend < 0.48);
   $('cross').style.transform =
     'translate(-50%,-50%) scale(' +

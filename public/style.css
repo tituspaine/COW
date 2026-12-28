@@ -1394,3 +1394,199 @@ p {
   letter-spacing: 0;
   text-transform: none;
 }
+/* The objective line is anchored outside the optical sight at every FOV. */
+#objective {
+  position: absolute;
+  top: calc(max(8px, env(safe-area-inset-top)) + 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 7px;
+  padding: 4px 9px 5px;
+  align-items: center;
+  background: linear-gradient(90deg, transparent, #0c1725af 13%, #101824b8 87%, transparent);
+  color: #ffce81;
+  font:
+    800 15px/1 Barlow,
+    sans-serif;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+#objective[data-owner='0'] {
+  color: #9bdcff;
+}
+#objective[data-owner='1'] {
+  color: #ffa189;
+}
+#objective[data-owner='both'] {
+  color: white;
+}
+#objective #zoneStatus {
+  position: static;
+  transform: none;
+  font: inherit;
+  color: inherit;
+  letter-spacing: 0.035em;
+}
+#direction {
+  width: 12px;
+  height: 14px;
+  clip-path: polygon(50% 0, 100% 100%, 50% 77%, 0 100%);
+  background: currentColor;
+}
+#range {
+  font-variant-numeric: tabular-nums;
+  color: white;
+  padding-right: 7px;
+  border-right: 1px solid #ffffff5c;
+}
+#firstMove {
+  position: absolute;
+  bottom: max(26px, calc(env(safe-area-inset-bottom) + 5px));
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 6px 12px;
+  background: #08121da8;
+  color: #fff;
+  font:
+    600 14px/1.2 Barlow,
+    sans-serif;
+}
+#scoreList {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+#scoreList .scoreRow {
+  display: grid;
+  grid-template-columns: var(--cols);
+  align-items: center;
+  gap: 5px;
+  padding: 4px 0;
+  min-height: 34px;
+  font-variant-numeric: tabular-nums;
+}
+#scoreList .scoreRow span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#scoreList .scoreRow span:not(:first-child) {
+  text-align: center;
+}
+.scoreRow[data-team='0'] span:first-child {
+  color: #a7d9ff;
+}
+.scoreRow[data-team='1'] span:first-child {
+  color: #ffad94;
+}
+.scoreRow button {
+  min-height: 38px;
+  font: 700 14px Barlow;
+  background: #ffffff16;
+  border: 1px solid #ffffff40;
+  color: white;
+}
+.scoreRow button[aria-pressed='true'] {
+  color: #ffc67c;
+  border-color: #ffbe64;
+}
+#scorePanel .dialog {
+  width: min(495px, 94vw);
+}
+#scorePanel .scoreRow:first-child {
+  position: sticky;
+  top: 0;
+  background: #0d1921;
+  color: #c6ced1;
+  font-size: 10px;
+}
+#feed {
+  max-width: min(220px, 26vw);
+  overflow-wrap: anywhere;
+}
+#matchbar .score.mine {
+  box-shadow: inset 0 -1px #fff;
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  #objective {
+    top: calc(max(6px, env(safe-area-inset-top)) + 42px);
+    font-size: 13px;
+    gap: 5px;
+  }
+  #direction {
+    width: 10px;
+    height: 12px;
+  }
+  #readout {
+    left: max(10px, calc(env(safe-area-inset-left) + 5px));
+    top: max(6px, env(safe-area-inset-top));
+    background: linear-gradient(90deg, #0715226b, transparent);
+    font-size: 9px;
+  }
+  #minimap {
+    left: max(10px, calc(env(safe-area-inset-left) + 5px));
+    top: 55px;
+  }
+  #firstMove {
+    font-size: 13px;
+  }
+  #scorePanel .dialog {
+    padding: 10px 16px;
+  }
+  #scorePanel h2 {
+    font-size: 24px;
+    margin-bottom: 4px;
+  }
+  #scorePanel .primary {
+    min-height: 40px;
+    font-size: 20px;
+    margin-top: 7px;
+  }
+  #scoreList {
+    max-height: calc(100dvh - 148px);
+  }
+  .health,
+  .ammo {
+    bottom: max(7px, env(safe-area-inset-bottom));
+  }
+  .topcontrols {
+    right: max(10px, calc(env(safe-area-inset-right) + 4px));
+    top: max(6px, env(safe-area-inset-top));
+  }
+  .topcontrols button {
+    min-height: 38px;
+    min-width: 40px;
+    padding: 5px 8px;
+    border-color: #ffffff40;
+    background: #10192395;
+  }
+  #voiceStatus {
+    top: 47px;
+  }
+  #confirm {
+    top: 67%;
+    font-size: 15px;
+  }
+}
+@media (max-height: 340px) {
+  #minimap {
+    display: none;
+  }
+  #firstMove {
+    font-size: 11px;
+  }
+}
+@media (orientation: portrait) {
+  #objective {
+    top: calc(max(8px, env(safe-area-inset-top)) + 66px);
+    font-size: 12px;
+  }
+  #firstMove {
+    max-width: 58vw;
+    white-space: normal;
+    text-align: center;
+    font-size: 12px;
+    bottom: 78px;
+  }
+}

@@ -4,6 +4,7 @@ The game uses original layouts, geometry, animation and simulation. Visual refer
 
 ## Art and audio
 
+- quay.webp is an original architectural texture atlas made with OpenAI ImageGen for the 3D waterfront.
 - front.webp is original generated lobby art created with OpenAI ImageGen for this project. Gameplay renders independently in Three.js.
 - foley.mp3 is an original OpenAI Sound effects recording for COW Mobile. src/sound.mjs selects effects from the recording and mixes synthesized footsteps, wind, impact and other sounds.
 - Barlow.woff2 is Barlow Condensed ExtraBold Latin from [Fontsource](https://cdn.jsdelivr.net/fontsource/fonts/barlow-condensed@latest/latin-800-normal.woff2), distributed under [SIL OFL 1.1](Barlow-OFL.txt).

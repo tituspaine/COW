@@ -1,8 +1,14 @@
 # COW Mobile
 
-[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.2.2
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.3.0
 
-An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The service worker downloads both maps and the game shell for offline practice. Allow the first installation to finish before going offline.
+An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The service worker downloads all three maps and the game shell for offline practice. Allow the first installation to finish before going offline.
+
+## Last Crossing
+
+The default **Moving front** battle lasts five minutes. Hold the marked area without opponents inside. Each of the three stages lasts 100 seconds. Backup power awards one point per second, Ticket hall awards 1.5 and Ferry boarding awards two. Winning a stage cuts 0.4 seconds off subsequent respawns. Highest total wins. The next round starts after eight seconds.
+
+Hit either striped shutter on the sides of the terminal to damage it. Five VELA hits open one permanently for this round. Other players and AI can use the same route. The ferry arrives as the fight reaches the waterfront. The playable objective is on the quay.
 
 ## Play
 
@@ -11,7 +17,7 @@ An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, se
 - **Team engagement** ends at 30 eliminations or four minutes. **Sector control** awards a point per second to the side holding the center alone. The first to 60 points wins, with the higher score deciding a timeout.
 - **Touch** moves on the left and aims on the right. Push forward to sprint, then tap Low to slide. Low toggles crouching. Tap ADS to use the sights. Hold and drag Fire to track targets while firing. The circular arrow reloads.
 - **Desktop** uses click-to-capture, WASD, Shift, C, Space, R, left and right mouse buttons, Tab and Esc.
-- **Voice** starts off. Tap Mic in a live match to request microphone access. Public voice is for teammates. Code rooms use open room voice. Both parties must opt in. Tap again to disconnect. Backgrounding or losing the connection releases microphone capture. Tap to rejoin voice when back. Direct peer connections may disclose IP addresses. Voice is unmoderated and the app does not record calls.
+- **Voice** starts off. Tap Mic in a live match to request microphone access. Public voice is for teammates. Code rooms use open room voice. Both parties must opt in. Select Score to mute individual players. Tap Mic again to disconnect. Backgrounding or losing the connection releases microphone capture. Tap to rejoin voice when back. Direct peer connections may disclose IP addresses. Voice is unmoderated and the app does not record calls.
 - **Voice network check** in lobby settings opens [a private network test](https://cow-mobile.tituspainework.workers.dev/voice-check). It tests both Cloudflare TURN and two-way packet delivery on the match connection without touching the microphone. This validates the relay on that network, independent of speaker output and cross-device tests.
 - **Settings** includes adaptive rendering, performance and fidelity profiles, touch aim slowdown, vertical inversion, sound, reduced effects and frame rate. Pause displays the measured average frame rate, 95th-percentile frame duration, drawing-buffer resolution and online latency when available. Measurements use the most recent 600 foreground frames and stay on-device.
 
@@ -37,7 +43,7 @@ npm run dev
 The build generates public/app.js, public/offline.js and dist/worker.mjs. Browser inputs and the server simulation stay under src/. The test suite exercises gameplay, the offline worker and Miniflare WebSockets. For an authorized live room smoke test with two temporary clients, run
 
 ```sh
-node scripts/network-smoke.mjs https://cow-mobile.tituspainework.workers.dev
+node scripts/network-smoke.mjs https://cow-mobile.tituspainework.workers.dev --crossing
 ```
 
 The optional media test requires Playwright, Chromium and a network with WebRTC access. It uses two synthetic microphones and checks incoming audio energy, reconnection and muting. Run the first command for normal routing, the second for Cloudflare TURN or the third for Radio with WebRTC deliberately blocked. The --local-relay option instead needs node-turn 0.0.6 and tests a loopback relay only. The --node-ws option allows the signaling test to use a Node HTTPS proxy.
