@@ -1,5 +1,6 @@
+import { ridge } from './ridge.mjs';
 // Static silhouettes and terrain beyond the movement boundary. Coordinates and
-// colors are baked once per map. The two batches never need a frame callback.
+// colors are baked once per map. Only the canopy shader reads a wind clock.
 import * as T from 'three';
 import { MAPS } from './sim.mjs';
 const { sin, cos, abs, pow, max, min, PI } = Math;
@@ -45,12 +46,20 @@ function batch(scene, snow) {
     g.setAttribute('color', new T.Float32BufferAttribute(c, 3));
     if (texture && !rock) g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
     g.setIndex(index);
+    const forest = texture && !rock;
+    const wind = { value: 0 };
+    if (forest) scene.userData.pineWind = wind;
     const m = new T.ShaderMaterial({
       side: T.DoubleSide,
-      uniforms: { albedo: { value: texture || null } },
-      vertexShader: `attribute vec3 color; varying vec3 t; varying vec2 u;
+      uniforms: { albedo: { value: texture || null }, wind },
+      vertexShader: `attribute vec3 color; varying vec3 t; varying vec2 u; uniform float wind;
     void main(){
-      vec4 p=modelViewMatrix*vec4(position,1.);
+      vec3 point=position;
+      ${forest ? `
+      float gust=sin(wind*1.09-position.x*.109+position.z*.073);
+      float sway=gust*.34+.09*sin(wind*2.31+position.z*.17);
+      point.xz+=vec2(.92,-.36)*sway*uv.y*clamp(position.y*.06,0.,1.);` : ''}
+      vec4 p=modelViewMatrix*vec4(point,1.);
       float haze=smoothstep(10.,148.,length(p.xyz));
       t=mix(color,vec3(${snow ? '.75,.81,.87' : '.62,.69,.74'}),haze*.67);
       u=${rock ? 'vec2(length(position.xz)*.08+position.x*.265+position.z*.183+position.y*.07, position.y*.61-(position.x+position.z)*.14)/256.;' : 'uv;'}gl_Position=projectionMatrix*p;
@@ -134,20 +143,19 @@ function alpine(scene, rand) {
   const { face, done } = batch(scene, true);
   const trees = batch(scene, true);
   const radial = (a, r, y) => [r * cos(a), y, r * sin(a)];
-  const peak = (a) =>
-    41 + 8 * sin(5 * a) + 5 * cos(9 * a + 0.45) + 6 * sin(13 * a) + 3 * sin(21 * a) + 1.43 * sin(41 * a);
+  // A compressed 4.3 km elevation survey around a glacial valley.
+  // Preserve the two valley gaps, hanging valleys and exposed cliff faces.
+  const samples = atob(ridge);
   let prev;
-  const N = 302;
-  // Asymmetric scree channels below a snow line. Vertex heights join around
-  // the circumference, and projected slope controls the exposed rock.
-  for (let k = 0; k < 14; k++) {
-    const ring = [],
-      t = k / 13;
+  const N = 304;
+  for (let k = 0; k < 26; k++) {
+    const ring = [], t = k/25;
     for (let j = 0; j < N; j++) {
-      const a = (j / N) * tau,
-        drift = a + 0.04 * sin(6 * a) * t + 0.009 * rand();
-      const y = -2 + pow(t, 1.33) * peak(drift) + (rand() - 0.5) * 3.3 * t;
-      ring.push(radial(a, 45 + t * (55 + 5 * sin(a * 7)) + rand() * 2, y));
+      const a = j/N*tau;
+      const elevation = samples.charCodeAt(k*N+j) * 8 + 1100;
+      const y = -2 + Math.max(0,elevation-1235)*.043*Math.min(1,t*4) + 4*t;
+      const edge = 44/max(abs(cos(a)),abs(sin(a)));
+      ring.push(radial(a, edge + (115-edge)*t, y));
     }
     if (prev)
       for (let j = 0; j < N; j++) {

@@ -10,7 +10,7 @@ import {
   moveIndoors,
   interiorRay,
 } from './interiors.mjs';
-export const VERSION = '0.6.1';
+export const VERSION = '0.7.0';
 export const TICK = 1 / 20,
   LIMIT = 41,
   RADIUS = 0.39,
@@ -47,6 +47,23 @@ export const WEAPONS = {
     falloff: 44,
   },
 };
+// Existing loadout menus enumerate the three primary weapons. Only a swap
+// can equip the fixed service pistol, even if a client spoofs its join kit.
+Object.defineProperty(WEAPONS, 'ROOK', {
+  value: Object.freeze({
+    name: 'ROOK / P12',
+    damage: 26,
+    delay: 0.205,
+    mag: 12,
+    reload: 1.34,
+    range: 47,
+    spread: 0.026,
+    falloff: 14,
+  }),
+});
+const equipmentAllowed = (m) => m.rule !== 'arsenal' && m.rule !== 'precision';
+const SIDEARM_BUILD = '0000000';
+const ACTIONS = ['slide', 'swap', 'melee', 'throw', 'frag'];
 // All visual and simulation geometry uses the same [x,z,width,depth,height,kind] footprints.
 // Opposite approaches are rotated 180 degrees. A covered exit and a longer outer
 // lane on each side make it possible to leave spawn even under pressure.
@@ -289,6 +306,11 @@ export function sanitizeInput(v = {}) {
     sprint: v.sprint === true,
     crouch: v.crouch === true,
     jump: v.jump === true,
+    slide: v.slide === true,
+    swap: v.swap === true,
+    melee: v.melee === true,
+    throw: v.throw === true,
+    frag: v.frag === true,
     reload: v.reload === true,
     seq: Math.floor(clamp(finite(v.seq), 0, 1e9)),
   };
@@ -342,6 +364,21 @@ function clipAxis(x, z, delta, map, axis) {
   }
   return end;
 }
+// Only a sliding player or a bouncing canister needs ground response.
+// Walking, ADS and thumb sensitivity do not change at a material boundary.
+const PAVING = { drag: 1.26, skim: 0.54, bounce: 0.31 };
+const RAIN = { drag: 0.97, skim: 0.61, bounce: 0.34 };
+const SNOW = { drag: 1.76, skim: 0.24, bounce: 0.13 };
+const GRAVEL = { drag: 1.94, skim: 0.35, bounce: 0.21 };
+function footing(map, p) {
+  if (map.theme === 'snow') return SNOW;
+  if (map.theme !== 'rain') return PAVING;
+  if (!map.street) return RAIN;
+  if (Math.abs(p.x) < 10.4 && Math.abs(p.z) < 9.5) return PAVING;
+  const b = nearBuilding(p.x, p.z);
+  if (b && Math.abs(p.x - b.x) < b.w / 2 && Math.abs(p.z - b.z) < b.d / 2 && p.y < b.h) return PAVING;
+  return p.x < -52 && p.y < 0.1 ? GRAVEL : RAIN;
+}
 // Exact integral of the velocity response with constant controls over a frame.
 // The 20 Hz authority and a 60/120 Hz local preview cover the same distance.
 export function move(p, input, map, dt) {
@@ -356,9 +393,17 @@ export function move(p, input, map, dt) {
   p.slideLock = Math.max(0, (p.slideLock || 0) - dt);
   p.slide = Math.max(0, (p.slide || 0) - dt);
   if (p.slide < 1e-7) p.slide = 0;
-  if (input.crouch && !p.crouch && p.sprint && !p.slideLock && p.grounded && Math.hypot(vx, vz) > 5) {
-    p.slide = 0.55;
-    p.slideLock = 1.35;
+  // Slide is a momentary input. Keep the legacy sprint + low gesture
+  // available to old clients that only send a latched crouch flag.
+  if (!p.crouch && !p.slideLock && p.grounded) {
+    const pace = Math.hypot(vx, vz);
+    if (input.slide && pace >= 3.5 && (p.sprint || input.z > 0.34)) {
+      p.slide = 0.82;
+      p.slideLock = 1.45;
+    } else if (input.crouch && p.sprint && pace > 5) {
+      p.slide = 0.55;
+      p.slideLock = 1.35;
+    }
   }
   if (input.jump && !p.jumpHeld && p.grounded) {
     p.vy = 4.25;
@@ -382,9 +427,12 @@ export function move(p, input, map, dt) {
     (p.build ? stats(WEAPONS[p.weapon], p.build).mobility : 1);
   const sin = Math.sin(input.yaw),
     cos = Math.cos(input.yaw);
-  const ex = p.slide ? 0 : (input.x * cos - input.z * sin) * speed,
-    ez = p.slide ? 0 : (-input.x * sin - input.z * cos) * speed;
-  const k = p.slide ? 1.45 : !p.grounded ? 5 : ex || ez ? 19 : 28;
+  // Partial steering adds a small drift toward the thumb. Looking around
+  // cannot snap the avatar around a corner or reset its original momentum.
+  const drive = p.slide ? 1.58 : speed;
+  const ex = (input.x * cos - input.z * sin) * drive,
+    ez = (-input.x * sin - input.z * cos) * drive;
+  const k = p.slide ? footing(localMap, p).drag : !p.grounded ? 5 : ex || ez ? 19 : 28;
   const factor = (1 - Math.exp(-k * dt)) / k;
   const dx = ex * dt + (vx - ex) * factor,
     dz = ez * dt + (vz - ez) * factor;
@@ -408,6 +456,10 @@ export function move(p, input, map, dt) {
       p.z = clipAxis(p.x, p.z, dz, map, 1);
       vz = 0;
     }
+  }
+  if (p.slide && Math.hypot(vx, vz) < 0.65) {
+    p.slide = 0;
+    p.crouch = !!input.crouch && p.grounded;
   }
   p.vx = Math.abs(vx) > 0.001 ? vx : 0;
   p.vz = Math.abs(vz) > 0.001 ? vz : 0;
@@ -483,11 +535,31 @@ export function sightDistance(x, y, z, dx, slope, dz, map, max = 100, contact = 
     rz = Math.abs(ez);
   for (const b of (map.street || map).blocks) {
     if (Math.abs(cx - b[0]) > rx + b[2] * 0.5 || Math.abs(cz - b[1]) > rz + b[3] * 0.5) continue;
-    n = Math.min(n, rayBox(x, z, dx, dz, b, 0, y, slope));
+    const t = rayBox(x, z, dx, dz, b, 0, y, slope);
+    if (t < n) {
+      n = t;
+      if (contact) contact.block = b;
+    }
   }
   return map.street ? interiorRay(x, y, z, dx, slope, dz, map, n, contact, seeGlass) : n;
 }
-export function lineOfSight(a, b, map) {
+// Compare the shared obstruction volume against the whole 3D sight line.
+// This does not change geometry queries for collision, sound or projectiles.
+export function lineOfSight(a, b, map, smokes) {
+  if (smokes?.length) {
+    const x = b.x - a.x,
+      z = b.z - a.z,
+      y = eye(b) - 0.12 - eye(a),
+      len2 = x * x + y * y + z * z;
+    for (const c of smokes) {
+      if (c.radius < 0.4 || c.ttl <= 0) continue;
+      const dx = c.x - a.x,
+        dy = c.y - eye(a),
+        dz = c.z - a.z;
+      const u = clamp((dx * x + dy * y + dz * z) / len2, 0, 1);
+      if ((dx - x * u) ** 2 + (dy - y * u) ** 2 + (dz - z * u) ** 2 < c.radius * c.radius) return false;
+    }
+  }
   const d = dist(a, b),
     h = eye(a);
   return (
@@ -558,6 +630,9 @@ export function createMatch(
     mapName: validKey(MAPS, mapName) ? mapName : 'harbor',
     drops: [],
     dropSerial: 0,
+    projectiles: [],
+    smokes: [],
+    itemSerial: 0,
     damageToFixtures: new Map(),
     aidTimers: new Map(),
     mode: district && mode === 'solo' ? 'offline' : mode,
@@ -608,7 +683,11 @@ export function addPlayer(m, id, name, weapon = 'VELA', bot = false, preferredTe
     name: String(name).slice(0, 18),
     team,
     weapon:
-      m.rule === 'precision' ? 'TERN' : m.rule !== 'arsenal' && validKey(WEAPONS, weapon) ? weapon : 'VELA',
+      m.rule === 'precision'
+        ? 'TERN'
+        : m.rule !== 'arsenal' && weapon !== 'ROOK' && validKey(WEAPONS, weapon)
+          ? weapon
+          : 'VELA',
     bot,
     kills: 0,
     humanKills: 0,
@@ -655,6 +734,8 @@ function districtSpawns(zone, side, map) {
   return slots;
 }
 function respawn(m, p) {
+  if (p.weapon === 'ROOK') p.weapon = p.primary;
+  p.primary = p.weapon;
   p.build = p.builds[p.weapon];
   const map = matchMap(m.mapName, m.zone),
     side = p.team ? -1 : 1;
@@ -718,6 +799,15 @@ function respawn(m, p) {
     vz: 0,
     slide: 0,
     slideLock: 0,
+    stowedAmmo: equipmentAllowed(m) ? WEAPONS.ROOK.mag : 0,
+    grenades: +equipmentAllowed(m),
+    frags: +equipmentAllowed(m),
+    melee: 0,
+    throwing: 0,
+    throwingKind: '',
+    swapping: 0,
+    windup: null,
+    report: null,
     jumpHeld: false,
     grounded: true,
     landSpeed: 0,
@@ -1031,10 +1121,10 @@ function scan(m, p, brain, map, level) {
     if (Math.abs(p.x - q.x) > 44 || Math.abs(p.z - q.z) > 44) continue;
     const d = dist(p, q);
     if (d > level.range) continue;
-    const audible = m.tick - q.lastShot < 20 && d < 25;
-    if (audible) heard = { x: q.x, z: q.z };
+    const audible = m.tick - q.lastShot < 20 && q.report && dist(p, q.report) < 25;
+    if (audible) heard = { x: q.report.x, z: q.report.z };
     if (d > 3.25 && !audible && Math.abs(angle(bearing(p, q) - p.yaw)) > 1.35) continue;
-    if (!lineOfSight(p, q, map)) continue;
+    if (!lineOfSight(p, q, map, m.smokes)) continue;
     const score = d - (q.id === brain.target ? 7 : 0);
     if (score < bestScore) {
       best = q;
@@ -1066,8 +1156,12 @@ function investigate(m, map) {
   if (m.tick % 10 !== 1) return;
   for (const q of m.players.values()) {
     if (q.bot || q.hp <= 0 || q.disconnected) continue;
-    const b = nearBuilding(q.x, q.z);
-    if (!b || Math.abs(q.x - b.x) >= b.w / 2 || Math.abs(q.z - b.z) >= b.d / 2) continue;
+    // Old room records can lack a sound origin. Pin it once rather than
+    // allowing hearing to follow the player through a wall on every scan.
+    const audible = m.tick - q.lastShot <= 42 && (q.report ??= { x: q.x, y: q.y, z: q.z });
+    const clue = audible || q;
+    const b = nearBuilding(clue.x, clue.z);
+    if (!b || Math.abs(clue.x - b.x) >= b.w / 2 || Math.abs(clue.z - b.z) >= b.d / 2) continue;
     const side = Math.sign(b.z),
       entry = { x: b.x, z: b.z - side * (b.d / 2 + 1.15) };
     let scout = null,
@@ -1075,12 +1169,9 @@ function investigate(m, map) {
     for (const p of m.players.values()) {
       if (!p.bot || p.team === q.team || p.hp <= 0) continue;
       if (p.mind.raid) return;
-      const d = dist(p, q);
+      const d = dist(p, clue);
       if ((p.raidAfter || 0) > m.tick || d > 32) continue;
-      if (
-        m.tick - q.lastShot > 42 &&
-        (Math.abs(angle(bearing(p, q) - p.yaw)) > 1.35 || !lineOfSight(p, q, map))
-      )
+      if (!audible && (Math.abs(angle(bearing(p, q) - p.yaw)) > 1.35 || !lineOfSight(p, q, map, m.smokes)))
         continue;
       const cost = dist(p, entry) + (p.mind.lane === 2 ? 0 : 8);
       if (cost < best) {
@@ -1091,7 +1182,7 @@ function investigate(m, map) {
     if (!scout) continue;
     const path = routeTo(scout, entry, map);
     if (!path.length) continue;
-    const floor = clamp(Math.round(q.y / LEVEL), b.basement ? -1 : 0, 2);
+    const floor = clamp(Math.round(clue.y / LEVEL), b.basement ? -1 : 0, 2);
     const rooms = [];
     function add(x, z) {
       const node = { x, z: b.z + z };
@@ -1106,7 +1197,7 @@ function investigate(m, map) {
       add(b.x, -approach);
     }
     add(b.x, 0);
-    add(b.x, q.z > b.z ? 2.6 : -2.6);
+    add(b.x, clue.z > b.z ? 2.6 : -2.6);
     scout.mind.raid = {
       path: [...path, ...rooms],
       entry,
@@ -1189,7 +1280,7 @@ function botInput(m, p, map, dt) {
     !target.disconnected &&
     !botGrace(m, target) &&
     (destination || !push || dist(p, target) < pressure) &&
-    lineOfSight(p, target, map)
+    lineOfSight(p, target, map, m.smokes)
   ) {
     // Aim at the most recent visual sample rather than a fresh server pose
     // every tick. Tracking delay, actual turn speed and pauses all vary by skill.
@@ -1397,12 +1488,25 @@ function damageFixture(m, p, part, damage) {
     z: part.z,
   });
 }
+function damageShutter(m, p, index, damage) {
+  const hp = m.zone.shutters[index];
+  if (!hp) return 0;
+  const left = Math.max(0, hp - damage);
+  m.zone.shutters[index] = left;
+  if (!left) {
+    const door = MAPS.crossing.blocks[index];
+    m.events.push({ type: 'breach', index, x: door[0], z: door[1], id: p.id, team: p.team });
+    for (const bot of m.players.values()) if (bot.bot) bot.mind.routeAt = 0;
+  }
+  return left;
+}
 function shoot(m, p, map) {
   const w = stats(WEAPONS[p.weapon], p.build);
   p.ammo--;
   p.cooldown += w.delay;
   p.firing = 0.1;
   p.lastShot = m.tick;
+  p.report = { x: p.x, y: p.y, z: p.z };
   p.safeUntil = 0;
   p.protect = 0;
   const movement = Math.min(1, Math.hypot(p.vx, p.vz) / 5);
@@ -1484,12 +1588,7 @@ function shoot(m, p, map) {
           continue;
         e.surface = 'shutter';
         e.shutter = index;
-        m.zone.shutters[index] = Math.max(0, m.zone.shutters[index] - w.damage);
-        e.shutterHp = m.zone.shutters[index];
-        if (!e.shutterHp) {
-          m.events.push({ type: 'breach', index, x: door[0], z: door[1], id: p.id, team: p.team });
-          for (const bot of m.players.values()) if (bot.bot) bot.mind.routeAt = 0;
-        }
+        e.shutterHp = damageShutter(m, p, index, w.damage);
         break;
       }
     }
@@ -1506,6 +1605,9 @@ function shoot(m, p, map) {
             falloff *
             (contact.headshot ? (p.weapon === 'TERN' ? 1.95 : 1.65) : contact.limb ? 0.77 : 1),
         );
+  applyDamage(m, p, victim, damage, e, p.weapon);
+}
+function applyDamage(m, p, victim, damage, e, weapon) {
   e.damage = Math.min(victim.hp, damage);
   victim.hp -= e.damage;
   victim.regen = 5;
@@ -1520,6 +1622,9 @@ function shoot(m, p, map) {
     if (m.rule === 'sabotage') m.locked = true;
     victim.bufferedShot = null;
     victim.deaths++;
+    if (p === victim) {
+      return;
+    }
     p.kills++;
     if (!p.bot && !victim.bot) p.humanKills++;
     if (m.rule === 'frontline' || m.rule === 'engagement' || m.rule === 'arsenal' || m.rule === 'precision')
@@ -1534,11 +1639,11 @@ function shoot(m, p, map) {
       by: p.name,
       name: victim.name,
       team: p.team,
-      weapon: p.weapon,
-      headshot: e.headshot,
+      weapon,
+      headshot: !!e.headshot,
     });
     if (m.rule === 'arsenal') {
-      p.weapon = ['VELA', 'ARK', 'TERN'][p.kills % 3];
+      p.weapon = p.primary = ['VELA', 'ARK', 'TERN'][p.kills % 3];
       p.build = p.builds[p.weapon];
       p.ammo = stats(WEAPONS[p.weapon], p.build).mag;
       p.reloading = 0;
@@ -1549,6 +1654,245 @@ function shoot(m, p, map) {
     }
   }
 }
+// Timers also drive third-person and first-person animation. An action is
+// reserved at input, then resolved at its contact or release pose.
+function equipment(m, p, edge, dt, contacts) {
+  if (!equipmentAllowed(m)) return false;
+  p.swapping = Math.max(0, p.swapping - dt);
+  p.melee = Math.max(0, p.melee - dt);
+  p.throwing = Math.max(0, p.throwing - dt);
+  if (!p.throwing) p.throwingKind = '';
+  if (p.windup && (p.windup === 'melee' ? p.melee <= 0.36 + 1e-7 : p.throwing <= 0.33 + 1e-7))
+    contacts.push(p);
+  if (p.swapping || p.melee || p.throwing || p.windup) return true;
+  if (!edge) return false;
+  if (edge.swap) {
+    p.weapon = p.weapon === 'ROOK' ? p.primary : 'ROOK';
+    p.build = p.weapon === 'ROOK' ? SIDEARM_BUILD : p.builds[p.weapon];
+    [p.ammo, p.stowedAmmo] = [p.stowedAmmo, p.ammo];
+    p.swapping = 0.32;
+    p.recoil = 0;
+    m.events.push({ type: 'swap', id: p.id, weapon: p.weapon, x: p.x, y: eye(p), z: p.z });
+  } else if (edge.melee || (edge.throw && p.grenades) || (edge.frag && p.frags)) {
+    if (edge.melee) {
+      p.melee = 0.51;
+      p.windup = 'melee';
+    } else {
+      p.throwing = 0.53;
+      p.windup = p.throwingKind = edge.frag && p.frags ? 'frag' : 'smoke';
+    }
+    p.protect = 0;
+    p.safeUntil = 0;
+  } else return false;
+  p.reloading = 0;
+  p.firing = 0;
+  return true;
+}
+function strike(m, p, map) {
+  let victim = null,
+    best = Infinity;
+  const y = eye(p) - 0.32;
+  // Check each candidate at its actual height, including physical glass and
+  // rails. There is no damage around corners or through a closed door.
+  for (const q of m.players.values()) {
+    if (q.team === p.team || q.hp <= 0 || q.protect > 0 || q.disconnected) continue;
+    const d = dist(p, q),
+      dy = eye(q) - 0.33 - y;
+    if (Math.hypot(d, dy) > 1.95 || Math.abs(dy) > 1.15) continue;
+    const turn = Math.abs(angle(bearing(p, q) - p.yaw));
+    if (turn > 0.78 || Math.abs(Math.atan2(dy, d) - p.pitch) > 1.04) continue;
+    const score = d + turn * 0.7;
+    if (score >= best) continue;
+    if (d > 0.001 && sightDistance(p.x, y, p.z, (q.x - p.x) / d, dy / d, (q.z - p.z) / d, map, d) < d - 0.001)
+      continue;
+    victim = q;
+    best = score;
+  }
+  const e = { type: 'melee', id: p.id, x: p.x, y, z: p.z, hit: victim?.id || null, damage: 0 };
+  m.events.push(e);
+  if (victim) applyDamage(m, p, victim, 64, e, 'MELEE');
+  else if (map.street) {
+    const contact = {};
+    sightDistance(p.x, y, p.z, -Math.sin(p.yaw), Math.tan(p.pitch), -Math.cos(p.yaw), map, 1.48, contact);
+    if (contact.piece?.breakId !== undefined) damageFixture(m, p, contact.piece, 45);
+  }
+}
+function launch(m, p, kind) {
+  if (m.projectiles.length >= 24) return;
+  // Keep the renderer and authority under their common 24-volume budget.
+  // Never remove an existing player's cover to make space for a new throw.
+  if (kind === 'smoke' && m.smokes.length + m.projectiles.filter((v) => v.kind === 'smoke').length >= 24)
+    return;
+  const count = kind === 'frag' ? 'frags' : 'grenades';
+  if (!p[count]) return;
+  p[count]--;
+  const pitch = clamp(p.pitch + 0.22, -0.96, 1.32),
+    speed = 14.5;
+  const v = speed * Math.cos(pitch);
+  const g = {
+    id: ++m.itemSerial,
+    owner: p,
+    kind,
+    x: p.x,
+    y: eye(p) - 0.21,
+    z: p.z,
+    vx: -v * Math.sin(p.yaw),
+    vy: speed * Math.sin(pitch),
+    vz: -v * Math.cos(p.yaw),
+    ttl: kind === 'frag' ? 1.8 : 1.12,
+  };
+  m.projectiles.push(g);
+  m.events.push({ type: 'throw', id: p.id, kind, x: g.x, y: g.y, z: g.z });
+}
+// Sweep a short vector, using fractional travel as the ray parameter. This
+// catches thin panes even when a projectile moves many pane widths per tick.
+function sweepCanister(g, map, axis, ray, trace) {
+  return sightDistance(
+    g.x,
+    g.y,
+    g.z,
+    axis === 'x' ? ray : 0,
+    axis === 'y' ? ray : 0,
+    axis === 'z' ? ray : 0,
+    map,
+    1,
+    trace,
+  );
+}
+function moveCanister(m, g, map, dt) {
+  if (g.still) return;
+  const r = 0.043;
+  g.vy -= 11.7 * dt;
+  for (const axis of ['x', 'z', 'y']) {
+    const key = 'v' + axis;
+    let step = g[key] * dt;
+    if (Math.abs(step) < 1e-7) continue;
+    let ray = step + Math.sign(step) * r,
+      trace = {},
+      t = sweepCanister(g, map, axis, ray, trace);
+    const pane = trace.piece;
+    // A fast, square impact breaks a pane. Glancing hits and slow rolls
+    // rebound. Sweep the remaining travel again in case a cabinet is behind it.
+    if (pane?.kind === 'glass' && axis === (pane.w < pane.d ? 'x' : 'z') && Math.abs(g[key]) >= 4) {
+      damageFixture(m, g.owner, pane, 1);
+      const travelled = Math.sign(step) * Math.max(0, Math.abs(ray) * t - r);
+      g[axis] += travelled;
+      g[key] *= 0.72;
+      step = (step - travelled) * 0.72;
+      ray = step + Math.sign(step) * r;
+      trace = {};
+      t = sweepCanister(g, map, axis, ray, trace);
+    }
+    if (t >= 1) {
+      g[axis] += step;
+      continue;
+    }
+    g[axis] += Math.sign(step) * Math.max(0, Math.abs(ray) * t - r - 0.001);
+    if (axis === 'y' && step < 0) {
+      const ground = footing(map, g);
+      g.vx *= ground.skim;
+      g.vz *= ground.skim;
+      if (Math.abs(g.vy) < 1.3 && Math.hypot(g.vx, g.vz) < 0.7) g.still = true;
+      g.vy *= -ground.bounce;
+    } else {
+      // A bank off a steel freight container carries farther than plywood.
+      const material = trace.piece?.kind || trace.block?.[5];
+      g[key] *=
+        material === 'container' ? -0.58 : material === 'crate' || material === 'door' ? -0.28 : -0.46;
+    }
+  }
+}
+function popCanister(m, g, map) {
+  // The thrower may have left the room before the fuse expires. Keep the
+  // original player for attribution. A replacement need not inherit the blast.
+  const { x, y, z, owner: p } = g,
+    id = p.id;
+  if (g.kind === 'smoke') {
+    const h = sightDistance(x, y, z, 0, 1, 0, map, 1.04);
+    const cloud = {
+      x: round3(x),
+      y: round3(y + Math.max(0, h - 0.09)),
+      z: round3(z),
+      radius: 0.25,
+      ttl: 10,
+      id: g.id,
+    };
+    m.smokes.push(cloud);
+    m.events.push({ type: 'smoke', id, x, y: cloud.y, z });
+    return;
+  }
+  const blast = { type: 'blast', id, x, y, z, hits: [] };
+  m.events.push(blast);
+  for (const q of m.players.values()) {
+    if ((q.team === p.team && p !== q) || q.hp <= 0 || q.protect > 0 || q.disconnected) continue;
+    const dx = q.x - x,
+      dz = q.z - z,
+      dy = eye(q) - 0.68 - y;
+    const distance = Math.hypot(dx, dy, dz);
+    if (distance >= 6.1 || sightDistance(x, y, z, dx, dy, dz, map, 1) < 0.999) continue;
+    const hit = { hit: q.id, damage: 0 };
+    const damage = Math.max(1, Math.round(122 * (1 - clamp((distance - 1.2) / 4.9, 0, 1))));
+    applyDamage(m, p, q, damage, hit, 'FRAG');
+    blast.hits.push(hit);
+  }
+}
+// Trace damage before changing any cover. A blast can open a route without
+// also hitting a player (or another pane) that the intact obstacle shielded.
+function blastCover(m, g, map, pending) {
+  const { x, y, z, owner } = g;
+  for (let i = 0; i < 2; i++) {
+    const shutter = MAPS.crossing.blocks[i];
+    if (!m.zone.shutters[i] || Math.abs(x - shutter[0]) > 4.5) continue;
+    const dx = shutter[0] - x,
+      dy = clamp(y, 0.12, shutter[4] - 0.12) - y,
+      dz = clamp(z, -shutter[3] / 2 + 0.08, shutter[3] / 2 - 0.08) - z;
+    const d = Math.hypot(dx, dy, dz);
+    if (d >= 4.5) continue;
+    const trace = {};
+    sightDistance(x, y, z, dx, dy, dz, map, 1, trace);
+    if (!trace.piece && trace.block === shutter)
+      pending.push({ owner, index: i, damage: Math.ceil(SHUTTER_HP * clamp((4.5 - d) / 2.25, 0, 1)) });
+  }
+  for (const part of BREAKABLES) {
+    if (Math.abs(x - part.x) > 5 || Math.abs(z - part.z) > 5) continue;
+    const dx = part.x - x,
+      dy = part.y + part.h / 2 - y,
+      dz = part.z - z,
+      reach = part.kind === 'door' ? 3.2 : 5;
+    if (dx * dx + dy * dy + dz * dz > reach * reach || map.broken.includes(part.breakId)) continue;
+    const trace = {};
+    sightDistance(x, y, z, dx, dy, dz, map, 1, trace);
+    if (trace.piece === part) pending.push({ owner, part, damage: 45 });
+  }
+}
+function updateOrdnance(m, map, dt) {
+  for (let i = m.smokes.length - 1; i >= 0; i--) {
+    const c = m.smokes[i];
+    c.ttl = round3(c.ttl - dt);
+    if (c.ttl <= 0) {
+      m.smokes.splice(i, 1);
+      continue;
+    }
+    c.radius = round3(Math.min(3.3, 0.25 + (3.05 * (10 - c.ttl)) / 0.8, (3.3 * c.ttl) / 1.25));
+  }
+  let pending;
+  for (let i = m.projectiles.length - 1; i >= 0; i--) {
+    const g = m.projectiles[i];
+    moveCanister(m, g, map, Math.min(dt, g.ttl));
+    g.ttl -= dt;
+    if (g.ttl > 1e-7) continue;
+    m.projectiles.splice(i, 1);
+    popCanister(m, g, map);
+    if (map.street && g.kind === 'frag') blastCover(m, g, map, (pending ??= []));
+  }
+  if (!pending?.length) return map;
+  for (const hit of pending) {
+    if (hit.part) damageFixture(m, hit.owner, hit.part, hit.damage);
+    else damageShutter(m, hit.owner, hit.index, hit.damage);
+  }
+  return matchMap(m.mapName, m.zone);
+}
+
 function collectDrops(m, dt, map) {
   for (let n = m.drops.length - 1; n >= 0; n--) {
     const tag = m.drops[n];
@@ -1691,6 +2035,8 @@ function startLeg(m) {
   m.locked = false;
   m.damageToFixtures.clear();
   m.aidTimers.clear();
+  m.smokes = [];
+  m.projectiles = [];
   for (const p of m.players.values()) p.hp = 0;
   for (const p of m.players.values()) respawn(m, p);
   m.zone.alive = aliveTeams(m);
@@ -1729,7 +2075,7 @@ function sabotage(m, dt) {
         opposed = true;
         continue;
       }
-      if (!p.grounded || p.firing > 0 || p.reloading > 0) continue;
+      if (!p.grounded || p.firing > 0 || p.reloading > 0 || p.swapping || p.melee || p.throwing) continue;
       if (!candidate || p.id === z.actor || (candidate.bot && !p.bot && candidate.id !== z.actor))
         candidate = p;
     }
@@ -1775,7 +2121,6 @@ function sabotage(m, dt) {
     if (p.bot) Object.assign(p.mind, { waypoint: null, route: [], routeAt: 0, remember: 0 });
 }
 export function advance(m, dt = TICK) {
-  const map = matchMap(m.mapName, m.zone);
   m.tick++;
   m.events = [];
   if (m.finished > 0) {
@@ -1791,6 +2136,8 @@ export function advance(m, dt = TICK) {
       m.aidTimers.clear();
       m.locked = false;
       m.drops = [];
+      m.smokes = [];
+      m.projectiles = [];
       for (const p of m.players.values()) {
         p.kills = 0;
         p.humanKills = 0;
@@ -1814,7 +2161,9 @@ export function advance(m, dt = TICK) {
   if (search && m.time <= SEARCH_TIME - 8 + 1e-7) m.locked = true;
   m.time = Math.max(0, m.time - dt);
   if (m.time < 1e-7) m.time = 0;
+  const map = updateOrdnance(m, matchMap(m.mapName, m.zone), dt);
   if (m.mapName === 'crossing' && !search) investigate(m, map);
+  const contacts = [];
   // Snapshot everyone before motion, then resolve shots from the same time slice.
   for (const p of m.players.values()) {
     if (p.hp <= 0) {
@@ -1822,6 +2171,9 @@ export function advance(m, dt = TICK) {
       p.firing = 0;
       p.reloading = 0;
       p.slide = 0;
+      p.swapping = p.melee = p.throwing = 0;
+      p.throwingKind = '';
+      p.windup = null;
       p.sprint = false;
       if (!search && p.dead <= 1e-7) respawn(m, p);
       continue;
@@ -1852,16 +2204,23 @@ export function advance(m, dt = TICK) {
     // Never extrapolate a stale trigger into another shot. A real press may
     // arrive one sample early due to the independently phased 20 Hz clocks.
     if (!p.bot && i.fire && m.tick - p.lastInput > 1) i = { ...i, fire: false };
-    const tap = p.intent?.tap;
+    const held = !p.disconnected && p.intent;
+    const tap = held?.tap;
     if (p.intent && !p.disconnected) {
       i = {
         ...i,
         fire: i.fire || p.intent.fire,
         jump: i.jump || p.intent.jump,
         reload: i.reload || p.intent.reload,
+        slide: !!held.slide,
       };
     }
     p.intent = null;
+    // Only the latched edge may initiate a slide. Do not start a stale
+    // slide after a sequence was received before attaining running speed.
+    if (!held && i.slide) i = { ...i, slide: false };
+    const busy = equipment(m, p, held, dt, contacts);
+    if (busy) i = { ...i, fire: false, aim: false, reload: false, sprint: false };
     move(p, i, map, dt);
     if (p.breakThrough != null) {
       damageFixture(m, p, BREAKABLES[p.breakThrough], 1);
@@ -1882,6 +2241,11 @@ export function advance(m, dt = TICK) {
         }
       }
     }
+    if (busy) {
+      p.bufferedShot = null;
+      p.trigger = false;
+      continue;
+    }
     if ((i.reload || !p.ammo) && p.ammo < w.mag && !p.reloading) p.reloading = w.reload;
     if (!p.ammo || p.reloading || p.disconnected) p.bufferedShot = null;
     else if (tap && p.cooldown > 1e-7 && p.cooldown <= TICK + 1e-7) p.bufferedShot = { seq: tap };
@@ -1892,6 +2256,14 @@ export function advance(m, dt = TICK) {
       p.bufferedShot = null;
     }
     if (p.trigger) p.protect = 0;
+  }
+  // Resolve contact against the same post-movement poses seen by firearms.
+  for (const p of contacts) {
+    if (p.hp > 0 && !p.disconnected) {
+      if (p.windup === 'melee') strike(m, p, map);
+      else launch(m, p, p.windup);
+    }
+    p.windup = null;
   }
   for (const p of m.players.values()) {
     // Both players can fire on the same tick, even when the first shot is lethal.
@@ -1927,12 +2299,13 @@ export function applyInput(m, p, v) {
   const i = sanitizeInput(v);
   if (i.seq <= p.seq) return false;
   // A down/up pair can arrive in one tick on a fast touchscreen.
-  if (i.fire || i.jump || i.reload) {
+  if (i.fire || i.jump || i.reload || i.slide || i.swap || i.melee || i.throw || i.frag) {
     const hold = p.intent || (p.intent = { fire: false, jump: false, reload: false });
     hold.fire ||= i.fire;
     if (i.fire && (i.fireTap || v.fireTap === undefined || !p.input.fire)) hold.tap = i.seq;
     hold.jump ||= i.jump;
     hold.reload ||= i.reload;
+    for (const k of ACTIONS) if (i[k] && !p.input[k]) hold[k] = true;
   }
   p.seq = i.seq;
   p.input = i;
@@ -1943,6 +2316,15 @@ const round3 = (v) => Math.round(v * 1000) / 1000;
 export function snapshot(m) {
   return {
     type: 'state',
+    smokes: m.smokes.map((c) => ({ ...c })),
+    projectiles: m.projectiles.map(({ id, kind, x, y, z, ttl }) => ({
+      id,
+      kind,
+      x: round3(x),
+      y: round3(y),
+      z: round3(z),
+      ttl: round3(ttl),
+    })),
     matchId: m.matchId,
     drops: m.drops.map((t) => ({ ...t, x: round3(t.x), z: round3(t.z), ttl: round3(t.ttl) })),
     tick: m.tick,
@@ -2002,7 +2384,8 @@ export function snapshot(m) {
       deaths: p.deaths,
       team: p.team,
       bot: p.bot,
-      ...(p.bot ? { skill: p.profile.skill, archetype: p.profile.name } : {}),
+      skill: p.bot ? p.profile.skill : null,
+      archetype: p.bot ? p.profile.name : null,
       dead: round3(p.dead),
       protect: round3(p.protect),
       reloading: round3(p.reloading),
@@ -2011,6 +2394,15 @@ export function snapshot(m) {
       sprint: p.sprint,
       voice: p.voice,
       weapon: p.weapon,
+      primary: p.primary,
+      secondary: p.weapon === 'ROOK',
+      stowedAmmo: p.stowedAmmo,
+      swapping: round3(p.swapping),
+      melee: round3(p.melee),
+      throwing: round3(p.throwing),
+      throwingKind: p.throwingKind,
+      grenades: p.grenades,
+      frags: p.frags,
       build: p.build,
       seq: p.seq,
       jumpHeld: p.jumpHeld,

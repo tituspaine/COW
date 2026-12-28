@@ -500,7 +500,159 @@ const coatings = [
   [0xa65c35, 0x59382a, 0.73],
   [0x393e44, 0x20262a, -4],
 ];
+// Short-slide sidearm. The top assembly travels independently, while the sight
+// stays registered to the optical axis and the support glove follows the magazine.
+function sidearm(parent) {
+  const frame = new Batch(),
+    slide = new Batch(),
+    mag = new Batch();
+  const receiver = 0x434746,
+    satin = 0x5f615e,
+    amber = 0xe9a448;
+  frame.box(charcoal, 0, -0.019, -0.139, 0.052, 0.037, 0.257, 0.008);
+  frame.box(iron, 0, -0.034, -0.2, 0.05, 0.022, 0.117, 0.004);
+  frame.box(black, 0, -0.052, -0.179, 0.048, 0.014, 0.084, 0.003);
+  for (let j = 0; j < 4; j++) frame.box(rubber, 0, -0.049, -0.186 - 0.018 * j, 0.052, 0.009, 0.011, 0.001);
+  frame.box(black, 0, -0.088, -0.054, 0.049, 0.142, 0.073, 0.011, [0.215, 0, 0]);
+  frame.box(rubber, 0, -0.102, -0.05, 0.052, 0.102, 0.072, 0.01, [0.215, 0, 0]);
+  frame.box(iron, 0, -0.043, -0.138, 0.014, 0.039, 0.014, 0.004, [-0.23, 0, 0]);
+  frame.box(black, 0, -0.066, -0.11, 0.021, 0.009, 0.068, 0.003);
+  frame.box(iron, 0, -0.04, -0.107, 0.011, 0.034, 0.008, 0.002, [0.15, 0, 0]);
+  frame.axis(black, 0, 0.022, -0.157, 0.014, 0.275, 16);
+  frame.axis(bright, 0, 0.022, -0.29, 0.013, 0.013, 14);
+  frame.axis(seam, 0, 0.022, -0.297, 0.01, 0.002, 12);
+  for (const s of [-1, 1]) {
+    frame.box(leather, 0.026 * s, -0.108, -0.05, 0.004, 0.085, 0.057, 0.001, [0.215, 0, 0]);
+    for (let j = 0; j < 7; j++)
+      frame.box(
+        charcoal,
+        0.028 * s,
+        -0.08 - 0.01 * j,
+        -0.053 + 0.002 * j,
+        0.004,
+        0.004,
+        0.046,
+        0,
+        [0.34, 0, 0],
+      );
+    frame.box(black, 0.028 * s, -0.009, -0.095, 0.009, 0.011, 0.053, 0.003);
+    frame.tube(bright, [0.027 * s, -0.016, -0.079], [0.032 * s, -0.016, -0.079], 0.005, 0.005, 8);
+    frame.box(amber, 0.033 * s, -0.014, -0.106, 0.001, 0.002, 0.01);
+  }
+  // Heat-darkened slide, front and rear serrations, beveled backplate.
+  slide.box(receiver, 0, 0.021, -0.144, 0.053, 0.049, 0.286, 0.007);
+  slide.box(satin, 0, 0.04, -0.144, 0.042, 0.018, 0.28, 0.005);
+  slide.box(iron, 0, 0.048, -0.133, 0.03, 0.004, 0.075, 0.001);
+  slide.box(black, 0, 0.051, -0.138, 0.025, 0.003, 0.066);
+  slide.box(0x827763, 0, 0.053, -0.128, 0.02, 0.003, 0.046);
+  slide.box(charcoal, 0, 0.022, 0.001, 0.033, 0.036, 0.006, 0.004);
+  slide.axis(iron, 0, 0.021, 0.005, 0.009, 0.004);
+  slide.axis(black, 0, 0.021, 0.008, 0.005, 0.003);
+  for (const s of [-1, 1]) {
+    for (const z of [-0.024, -0.216]) {
+      for (let j = 0; j < 6; j++) {
+        slide.box(black, 0.026 * s, 0.024, z - j * 0.009, 0.003, 0.03, 0.004, 0, [-0.27, 0, 0]);
+        slide.box(satin, 0.027 * s, 0.024, z - j * 0.009 - 0.003, 0.002, 0.03, 0.002, 0, [-0.27, 0, 0]);
+      }
+    }
+    slide.box(iron, 0.026 * s, 0.006, -0.142, 0.003, 0.004, 0.253);
+    slide.box(black, 0.013 * s, 0.053, -0.011, 0.015, 0.013, 0.017, 0.002);
+    slide.axis(0xbbb285, 0.013 * s, 0.055, -0.002, 0.002, 0.003, 8);
+  }
+  slide.box(black, 0, 0.053, -0.27, 0.006, 0.014, 0.017, 0.001);
+  slide.axis(amber, 0, 0.056, -0.261, 0.002, 0.003, 8);
+  // Open micro reflex hood with a low central notch, not a rifle scope.
+  const y = 0.084,
+    z = -0.062;
+  frame.box(charcoal, 0, 0.054, z, 0.06, 0.012, 0.047, 0.003);
+  for (const s of [-1, 1]) {
+    frame.box(black, 0.029 * s, y, z, 0.006, 0.053, 0.027, 0.002, [0, 0, 0.078 * s]);
+    frame.box(receiver, 0.031 * s, y + 0.005, z, 0.005, 0.037, 0.028, 0.002, [0, 0, 0.078 * s]);
+    frame.box(iron, 0.028 * s, y + 0.02, z, 0.005, 0.016, 0.027, 0.001, [0, 0, 0.38 * s]);
+    frame.box(iron, 0.025 * s, 0.059, z + 0.015, 0.015, 0.011, 0.01, 0.002);
+    frame.axis(black, 0.025 * s, 0.059, z + 0.021, 0.004, 0.004, 8);
+    frame.axis(bright, 0.025 * s, 0.059, z + 0.024, 0.002, 0.003, 6);
+  }
+  frame.box(black, 0, 0.11, z, 0.053, 0.006, 0.028, 0.002);
+  frame.box(receiver, 0, 0.113, z, 0.05, 0.004, 0.027, 0.002);
+  const glass = new T.Mesh(
+    shared(new T.PlaneGeometry(0.053, 0.046)),
+    shared(
+      new T.MeshBasicMaterial({
+        transparent: true,
+        color: 0x7ebcce,
+        opacity: 0.08,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    ),
+  );
+  glass.position.set(0, y, z);
+  parent.add(glass);
+  const mark = decal(parent, 0.052, 0.052, 0, y, z + 0.002, [0, 0, 0], (ctx) => {
+    ctx.fillStyle = '#ffa55c';
+    ctx.beginPath();
+    ctx.ellipse(256, 128, 15, 7.5, 0, 0, tau);
+    ctx.fill();
+  });
+  mark.renderOrder = 2;
+  // The magazine starts inside the grip, flush to the heel.
+  mag.box(iron, 0, -0.052, 0, 0.035, 0.106, 0.047, 0.003, [0.215, 0, 0]);
+  mag.box(black, 0, -0.108, 0.012, 0.055, 0.018, 0.072, 0.004, [0.215, 0, 0]);
+  mag.box(0x8c7348, 0, -0.115, 0.013, 0.047, 0.006, 0.061, 0.002, [0.215, 0, 0]);
+  frame.mesh(parent);
+  const handle = slide.mesh(parent),
+    magazine = mag.mesh(parent);
+  magazine.position.set(0, -0.055, -0.058);
+  decal(handle, 0.094, 0.035, -0.0273, 0.021, -0.139, [0, -half, 0], (ctx) => {
+    ctx.fillStyle = '#c5c3a6';
+    ctx.font = 'bold 94px monospace';
+    ctx.fillText('ROOK', 41, 119);
+    ctx.font = '38px monospace';
+    ctx.fillText('CALDER  •  07', 42, 184);
+    for (let n = 0; n < 3; n++) ctx.fillRect(340 + n * 27, 38, 14, 80);
+  });
+  return { sight: { mark, glass, y }, handle, magazine, muzzle: -0.298 };
+}
+function sidearmHands(parent) {
+  const right = new Batch(),
+    left = new Batch();
+  sleeve(right, [0.043, -0.111, 0.008], [0.265, -0.232, 0.349], 0.049);
+  right.orb(charcoal, 0.034, -0.09, -0.026, 0.044, 0.058, 0.062, [0.29, 0.19, 0.04]);
+  right.orb(leather, 0.015, -0.092, -0.011, 0.044, 0.042, 0.042);
+  for (let i = 0; i < 3; i++) {
+    const y = -0.083 - i * 0.022,
+      z = -0.087 + i * 0.006;
+    right.tube(leather, [0.043, y, z + 0.035], [0.028, y, z], 0.013, 0.014, 10, 0.05);
+    right.tube(rubber, [0.028, y, z], [-0.021, y, z], 0.013, 0.012, 10, 0.04);
+  }
+  right.tube(leather, [0.046, -0.066, -0.056], [0.041, -0.054, -0.113], 0.013, 0.012);
+  right.tube(rubber, [0.041, -0.054, -0.113], [0.006, -0.048, -0.116], 0.012, 0.01);
+  right.tube(leather, [0.012, -0.071, -0.012], [-0.032, -0.051, -0.058], 0.019, 0.016);
+  right.mesh(parent);
+  const g = group(parent, 0, 0, 0);
+  sleeve(left, [-0.061, -0.108, -0.006], [-0.258, -0.296, 0.312], 0.05);
+  left.orb(0x5b553e, -0.045, -0.096, -0.065, 0.041, 0.054, 0.064, [0.15, 0.54, -0.27]);
+  left.orb(charcoal, -0.044, -0.099, -0.043, 0.04, 0.056, 0.053, [0.29, 0.18, 0.3]);
+  for (let j = 0; j < 4; j++) {
+    const y = -0.075 - 0.022 * j,
+      z = -0.115 + 0.006 * j;
+    left.tube(leather, [-0.066, y, z + 0.045], [-0.033, y, z], 0.014, 0.013, 10, 0.09);
+    left.tube(olive, [-0.033, y, z], [0.018, y, z + 0.003], 0.013, 0.013, 10, 0.06);
+    left.tube(charcoal, [0.018, y, z + 0.003], [0.053, y, z + 0.022], 0.014, 0.012);
+    left.orb(0x70664c, -0.064, y, z + 0.033, 0.016, 0.012, 0.019);
+    left.box(black, -0.079, y, z + 0.038, 0.004, 0.012, 0.016, 0.001, [0, 0.46, 0]);
+  }
+  left.tube(leather, [-0.056, -0.078, -0.045], [-0.046, -0.042, -0.085], 0.024, 0.019, 12, 0.08);
+  left.tube(olive, [-0.046, -0.042, -0.085], [-0.036, -0.03, -0.146], 0.019, 0.014, 12, 0.08);
+  left.orb(rubber, -0.036, -0.03, -0.146, 0.015, 0.015, 0.016);
+  left.box(0x847b5a, -0.052, -0.018, -0.112, 0.02, 0.006, 0.034, 0.002, [-0.1, 0.23, 0]);
+  left.mesh(g);
+  return g;
+}
+
 function receiver(parent, id, build) {
+  if (id === 'ROOK') return sidearm(parent);
   const [butt, barrel, mag, tip, scope, grip, paint] = Array.from(build, Number),
     coating = coatings[paint];
   const long = id === 'TERN',
@@ -725,6 +877,7 @@ function sleeve(b, a, d, r) {
   b.tube(0x88816a, at(0.075), at(0.081), r * 0.944, r * 0.946, 18, 0.1);
 }
 function hands(parent, id) {
+  if (id === 'ROOK') return sidearmHands(parent);
   const g = group(parent, 0, 0, id === 'ARK' ? -0.368 : id === 'TERN' ? -0.473 : -0.438),
     left = new Batch(),
     right = new Batch();
@@ -833,14 +986,139 @@ function hands(parent, id) {
   right.mesh(parent);
   return g;
 }
+// The same body mesh is used in the hand and on the server-driven trajectory.
+// Distinct shape and banding make the two payloads legible without a HUD.
+export function throwableGeometry(smoke) {
+  const b = new Batch(),
+    c = smoke ? 0x586463 : 0x6d6746,
+    color = smoke ? 0x94e2ec : 0xff9948;
+  if (smoke) {
+    b.tube(c, [0, -0.063, 0], [0, 0.056, 0], 0.037, 0.037, 16);
+    for (let y of [-0.062, 0.052]) b.tube(iron, [0, y, 0], [0, y + 0.004, 0], 0.04, 0.04, 16);
+    for (let y of [-0.047, 0.029]) b.tube(color, [0, y, 0], [0, y + 0.009, 0], 0.038, 0.038, 16);
+    b.box(black, 0, 0, 0.037, 0.038, 0.038, 0.002);
+    for (let k = 0; k < 3; k++)
+      b.box(0xcadad0, -0.003, -0.009 + k * 0.009, 0.039, 0.023 + 0.004 * (k % 2), 0.003, 0.001);
+  } else {
+    b.orb(c, 0, -0.008, 0, 0.044, 0.056, 0.044);
+    for (let j = -1; j <= 1; j++) {
+      const y = -0.01 + j * 0.017;
+      b.tube(0x47432e, [0, y, 0], [0, y + 0.003, 0], 0.045 - 0.002 * abs(j), 0.045 - 0.002 * abs(j), 14);
+    }
+    b.tube(color, [0, 0.024, 0], [0, 0.032, 0], 0.038, 0.034, 14);
+  }
+  b.tube(black, [0, 0.036, 0], [0, 0.072, 0], 0.021, 0.018, 12);
+  b.box(iron, 0.011, 0.071, 0, 0.062, 0.011, 0.021, 0.002);
+  b.box(charcoal, 0.041, 0.032, 0, 0.008, 0.087, 0.019, 0.002, [0, 0, 0.09]);
+  b.ring(bright, -0.021, 0.056, 0.019, 0.012, 0.014, 0.003, 15);
+  return b.geometry();
+}
+function actionGlove(scene) {
+  const root = group(scene),
+    palm = new Batch(),
+    fingers = [],
+    props = [];
+  sleeve(palm, [-0.059, -0.046, 0.069], [-0.31, -0.222, 0.56], 0.059);
+  palm.orb(leather, -0.042, -0.009, 0.025, 0.047, 0.065, 0.06, [0.14, -0.34, 0.2]);
+  palm.orb(charcoal, -0.023, -0.013, 0.047, 0.044, 0.052, 0.052);
+  palm.box(0x59523c, -0.05, -0.034, 0.066, 0.071, 0.054, 0.036, 0.012, [0.2, -0.16, 0.29]);
+  for (let i = 0; i < 4; i++) {
+    const y = 0.027 - i * 0.023;
+    palm.orb(0x777057, -0.071, y, 0.034, 0.014, 0.011, 0.018);
+    const b = new Batch();
+    b.tube(leather, [0, 0, 0], [0.019, 0, -0.047], 0.014, 0.012, 10, 0.075);
+    b.orb(olive, 0.013, 0, -0.03, 0.015, 0.013, 0.022);
+    b.box(0x32322b, 0.003, 0.001, -0.032, 0.008, 0.015, 0.026, 0.003, [0, -0.34, 0]);
+    b.tube(charcoal, [0.019, 0, -0.047], [0.052, 0, -0.07], 0.013, 0.012, 10, 0.04);
+    b.tube(leather, [0.052, 0, -0.07], [0.081, 0, -0.065], 0.012, 0.011, 10, 0.08);
+    b.orb(rubber, 0.081, 0, -0.065, 0.012, 0.011, 0.011);
+    let finger = b.mesh(root);
+    finger.position.set(-0.065, y, 0.017 + 0.004 * i);
+    fingers.push(finger);
+  }
+  palm.tube(leather, [-0.054, 0.012, 0.052], [-0.037, 0.047, 0.021], 0.02, 0.018, 12);
+  palm.tube(leather, [-0.037, 0.047, 0.021], [-0.017, 0.036, -0.016], 0.017, 0.015, 12);
+  palm.orb(0x313022, -0.017, 0.036, -0.019, 0.016, 0.015, 0.016);
+  // Woven cuff, fastening tab and contrasting stitch marks.
+  palm.tube(black, [-0.081, -0.062, 0.113], [-0.094, -0.071, 0.137], 0.066, 0.067, 16);
+  palm.box(iron, -0.087, -0.01, 0.118, 0.066, 0.018, 0.032, 0.004, [0.09, -0.29, 0]);
+  palm.box(0x6d6553, -0.087, -0.001, 0.118, 0.051, 0.008, 0.022, 0.002, [0.09, -0.29, 0]);
+  for (let j = 0; j < 6; j++)
+    palm.box(sand, -0.106 + j * 0.007, 0.003, 0.122 - j * 0.002, 0.004, 0.001, 0.002);
+  palm.mesh(root);
+  for (const smoke of [true, false]) {
+    const prop = new T.Mesh(throwableGeometry(smoke), surface());
+    prop.position.set(-0.004, 0.01, -0.003);
+    props.push(prop);
+    root.add(prop);
+  }
+  root.visible = false;
+  return { root, fingers, props };
+}
+// Smooth short server actions between snapshots while retaining the original
+// contact/release times. Do not replay a strike after a late update.
+function actionClock(m, key, seconds, dt) {
+  if (!(seconds > 0)) return (m[key] = 0);
+  const previous = m[key] || 0;
+  return (m[key] =
+    previous === 0 || seconds > previous + 0.12
+      ? seconds
+      : clamp(previous - dt, Math.max(0.001, seconds - 0.055), seconds));
+}
+function actionFrame(world, dt, me, root, hand, sight, m, reduced) {
+  const melee = actionClock(m, 'strike', me.melee, dt),
+    casting = actionClock(m, 'toss', me.throwing, dt);
+  const rig = (world.glove ??= actionGlove(world.weaponScene));
+  rig.root.visible = false;
+  hand.visible = true;
+  if (!(melee || casting) || me.hp <= 0) return;
+  const toss = casting > 0;
+  const time = toss ? 0.53 - casting : 0.51 - melee;
+  const envelope = soft(0, 0.072, time) * (1 - soft(0.32, toss ? 0.53 : 0.51, time));
+  const release = toss ? 0.2 : 0.15;
+  const drive =
+    soft(toss ? 0.083 : 0.037, release, time) * (1 - soft(release + 0.02, toss ? 0.44 : 0.348, time));
+  const open = toss ? soft(0.167, 0.231, time) * (1 - soft(0.31, 0.47, time)) : 0;
+  const atStart = toss ? -0.438 : -0.3;
+  const arm = rig.root;
+  arm.visible = true;
+  hand.visible = false;
+  sight.mark.visible = false;
+  const amount = reduced ? 0.45 : 1;
+  root.position.x += 0.095 * envelope * amount;
+  root.position.y -= 0.14 * envelope;
+  root.rotation.z += 0.32 * envelope * amount;
+  root.rotation.x -= 0.25 * envelope * amount;
+  const x = atStart + 0.19 * envelope + (toss ? 0.175 : 0.097) * drive;
+  arm.position.set(
+    x * clamp(world.weaponCamera.aspect / 1.4, 0.62, 1),
+    -0.34 + 0.25 * envelope + (toss ? 0.196 : 0.086) * drive,
+    -0.39 + (toss ? 0.089 : 0.015) * envelope - (toss ? 0.33 : 0.31) * drive,
+  );
+  arm.rotation.set(
+    (toss ? 0.34 : 0.12) * envelope - 0.15 * drive,
+    -0.056 - 0.25 * drive,
+    -0.08 + (toss ? 0.26 : 0.46) * drive,
+    'YXZ',
+  );
+  for (let j = 0; j < 4; j++)
+    rig.fingers[j].rotation.set(
+      0.11 * (1.5 - j) * open,
+      0.07 + (j - 1.5) * 0.02 + 1.03 * open,
+      0.08 * (1.5 - j) * open,
+    );
+  rig.props[0].visible = toss && time < release && (me.throwingKind || world.throwKind) !== 'frag';
+  rig.props[1].visible = toss && time < release && (me.throwingKind || world.throwKind) === 'frag';
+}
+
 function createRig(id, build) {
   const root = new T.Group(),
-    { sight, muzzle, magazine } = receiver(root, id, build),
+    { sight, muzzle, magazine, handle: slide } = receiver(root, id, build),
     hand = hands(root, id),
     bolt = new Batch();
   bolt.box(black, -0.047, 0.006, -0.168, 0.025, 0.017, 0.018, 0.004);
   bolt.box(iron, -0.058, 0.004, -0.168, 0.008, 0.023, 0.021, 0.003);
-  const handle = bolt.mesh(root);
+  const handle = slide || bolt.mesh(root);
   const flash = decal(root, 0.32, 0.32, 0, 0.003, muzzle - 0.025, [0, 0, 0], (ctx) => {
     ctx.scale(1, 0.5);
     ctx.translate(256, 256);
@@ -957,6 +1235,8 @@ function buildWeapon(id, code) {
     discard(cache.get(oldest).root);
     cache.delete(oldest);
   }
+  if (this.gear !== rig) this.kick = this.flash = 0;
+  if (this.glove) this.glove.root.visible = false;
   this.gear = rig;
   this.weaponRig = rig.root;
   this.weaponScene.add(rig.root);
@@ -1060,7 +1340,7 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
     shell.position.set(
       0.06 + shell.userData.side * age,
       0.019 + shell.userData.rise * age - 4.905 * age * age,
-      -0.177 + 0.39 * age,
+      (id === 'ROOK' ? -0.133 : -0.177) + 0.39 * age,
     );
     shell.rotation.set(age * shell.userData.spin, age * 27, 0.28 + age * 19);
     shell.visible = age < 0.32 && !reduced;
@@ -1072,7 +1352,7 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
   m.pitch = i.pitch;
   m.turn = damper(m.turn, clamp(turn, -3, 3), 10, dt);
   m.nod = damper(m.nod, clamp(nod, -2, 2), 12, dt);
-  m.draw = max(0, m.draw - dt * (i.aim || i.fire ? 6 : 2.75) * gun.ads);
+  m.draw = max(0, m.draw - dt * (i.aim || i.fire ? 6 : id === 'ROOK' ? 3.6 : 2.9) * gun.ads);
   const airborne = me.grounded === undefined ? me.y > 0.01 : !me.grounded;
   if (m.air && !airborne) m.drop = clamp(0.012 + (m.fallRate || 0) * 0.0038, 0.012, 0.065);
   m.fallRate = max(0, -(me.vy || 0));
@@ -1173,6 +1453,22 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
   magazine.position.set(-0.052 * draw, -0.048 - 0.284 * draw + 0.009 * seat, -0.207 + 0.072 * draw);
   magazine.rotation.set(0.05 * draw, 0.11 * draw, draw * 0.25);
   handle.position.z = rack * 0.075 + recoil * 0.78;
+  if (id === 'ROOK') {
+    root.position.z -= 0.113 + 0.037 * ads;
+    root.position.y += 0.026 * hip;
+    root.position.x -= 0.032 * hip;
+    root.rotation.x += 1.66 * recoil;
+    const latch = me.ammo === 0 ? 1 - soft(0.69, 0.795, r) : 0;
+    handle.position.z = Math.max(0.051 * rack, 0.053 * latch, Math.min(0.058, 1.07 * recoil));
+    hand.position.set(
+      -0.039 * reach - 0.015 * draw,
+      -0.067 * reach - 0.178 * draw + 0.014 * seat + 0.096 * grab,
+      -0.018 * reach + 0.067 * draw + 0.012 * rack,
+    );
+    hand.rotation.set(-0.3 * reach + 0.28 * draw, 0.18 * reach, -0.32 * grab);
+    magazine.position.set(-0.036 * draw, -0.055 - 0.196 * draw + 0.007 * seat, -0.058 + 0.051 * draw);
+    magazine.rotation.set(0.018 * draw, 0.088 * draw, 0.083 * draw);
+  }
   // Keep the sight on the camera ray under recoil, slide, landing and sprint cancellation.
   // Rotate the weapon around the optic when fully raised.
   const centered = soft(0.52, 0.985, ads);
@@ -1184,10 +1480,13 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
   sight.mark.visible = ads > 0.43;
   sight.mark.material.opacity = soft(0.42, 0.9, ads);
   sight.glass.material.opacity = 0.055 + 0.07 * hip;
+  actionFrame(this, dt, me, root, hand, sight, m, reduced);
   flash.visible = this.flash > 0 && !reduced;
   if (flash.visible) {
     flash.rotation.z = t * 127;
-    flash.scale.setScalar((build[3] === '2' ? 0.23 : 1) * (0.69 + 0.31 * abs(sin(t * 96))));
+    flash.scale.setScalar(
+      (id === 'ROOK' ? 0.49 : 1) * (build[3] === '2' ? 0.23 : 1) * (0.69 + 0.31 * abs(sin(t * 96))),
+    );
   }
 }
 
@@ -1723,36 +2022,47 @@ function figure(team, id, distant = false, faceIndex = 0) {
       );
     }
   }
-  b.slot = 3;
-  b.box(black, 0.106, 1.421, -0.379, 0.077, 0.086, 0.578);
-  b.box(iron, 0.106, 1.435, -0.454, 0.082, 0.045, 0.334);
-  if (!distant) {
-    b.box(charcoal, 0.106, 1.406, -0.144, 0.085, 0.124, 0.176);
-    b.box(rubber, 0.106, 1.388, -0.077, 0.092, 0.17, 0.028);
-    b.box(iron, 0.106, 1.409, -0.31, 0.089, 0.069, 0.137);
-    b.box(charcoal, 0.106, 1.401, -0.538, 0.089, 0.046, 0.251);
-    b.box(iron, 0.106, 1.464, -0.482, 0.048, 0.014, 0.344);
-    for (let k = 0; k < 5; k++) {
-      b.box(seam, 0.106, 1.435, -0.488 - 0.035 * k, 0.086, 0.016, 0.024);
-      b.box(black, 0.106, 1.473, -0.488 - 0.035 * k, 0.054, 0.012, 0.014);
+  if (id === 'ROOK') {
+    b.slot = 3;
+    b.box(charcoal, 0.106, 1.412, -0.386, 0.049, 0.052, 0.218, 0.006);
+    b.box(iron, 0.106, 1.439, -0.389, 0.044, 0.029, 0.214, 0.005);
+    b.box(black, 0.106, 1.368, -0.315, 0.044, 0.113, 0.05, 0.003, [0.19, 0, 0]);
+    b.box(rubber, 0.106, 1.472, -0.325, 0.053, 0.039, 0.035);
+    b.axis(black, 0.106, 1.425, -0.495, 0.012, 0.026, 8);
+    b.slot = 16;
+    b.box(black, 0.106, 1.314, -0.297, 0.042, 0.017, 0.062);
+  } else {
+    b.slot = 3;
+    b.box(black, 0.106, 1.421, -0.379, 0.077, 0.086, 0.578);
+    b.box(iron, 0.106, 1.435, -0.454, 0.082, 0.045, 0.334);
+    if (!distant) {
+      b.box(charcoal, 0.106, 1.406, -0.144, 0.085, 0.124, 0.176);
+      b.box(rubber, 0.106, 1.388, -0.077, 0.092, 0.17, 0.028);
+      b.box(iron, 0.106, 1.409, -0.31, 0.089, 0.069, 0.137);
+      b.box(charcoal, 0.106, 1.401, -0.538, 0.089, 0.046, 0.251);
+      b.box(iron, 0.106, 1.464, -0.482, 0.048, 0.014, 0.344);
+      for (let k = 0; k < 5; k++) {
+        b.box(seam, 0.106, 1.435, -0.488 - 0.035 * k, 0.086, 0.016, 0.024);
+        b.box(black, 0.106, 1.473, -0.488 - 0.035 * k, 0.054, 0.012, 0.014);
+      }
     }
+    b.slot = 16;
+    b.box(black, 0.106, 1.342, -0.418, 0.069, 0.157, 0.094, 0, [0.19, 0, 0]);
+    b.box(iron, 0.106, 1.273, -0.432, 0.081, 0.024, 0.105);
+    b.slot = 17;
+    b.box(charcoal, 0.106, 1.492, -0.344, 0.061, 0.075, 0.107);
+    b.axis(black, 0.106, 1.512, -0.332, 0.047, 0.143, 10);
+    if (!distant) {
+      b.axis(iron, 0.106, 1.512, -0.388, 0.053, 0.023, 10);
+      b.axis(iron, 0.106, 1.512, -0.267, 0.052, 0.022, 10);
+      b.axis(0x395462, 0.106, 1.512, -0.406, 0.038, 0.009, 10);
+      b.box(charcoal, 0.106, 1.563, -0.332, 0.036, 0.024, 0.036);
+    }
+    b.slot = 18;
+    const diff = id === 'TERN' ? 0.15 : id === 'ARK' ? -0.105 : 0;
+    b.axis(black, 0.106, 1.42, -0.699 - diff * 0.5, 0.023, 0.26 + diff, 8);
+    b.axis(iron, 0.106, 1.42, -0.807 - diff, 0.028, 0.105, 8);
   }
-  b.slot = 16;
-  b.box(black, 0.106, 1.342, -0.418, 0.069, 0.157, 0.094, 0, [0.19, 0, 0]);
-  b.box(iron, 0.106, 1.273, -0.432, 0.081, 0.024, 0.105);
-  b.slot = 17;
-  b.box(charcoal, 0.106, 1.492, -0.344, 0.061, 0.075, 0.107);
-  b.axis(black, 0.106, 1.512, -0.332, 0.047, 0.143, 10);
-  if (!distant) {
-    b.axis(iron, 0.106, 1.512, -0.388, 0.053, 0.023, 10);
-    b.axis(iron, 0.106, 1.512, -0.267, 0.052, 0.022, 10);
-    b.axis(0x395462, 0.106, 1.512, -0.406, 0.038, 0.009, 10);
-    b.box(charcoal, 0.106, 1.563, -0.332, 0.036, 0.024, 0.036);
-  }
-  b.slot = 18;
-  const diff = id === 'TERN' ? 0.15 : id === 'ARK' ? -0.105 : 0;
-  b.axis(black, 0.106, 1.42, -0.699 - diff * 0.5, 0.023, 0.26 + diff, 8);
-  b.axis(iron, 0.106, 1.42, -0.807 - diff, 0.028, 0.105, 8);
   for (let i = 0; i < 2; i++) {
     const s = i * 2 - 1,
       x = s * 0.099;
@@ -1983,13 +2293,14 @@ const armDir = new V(),
   neutral = new V();
 const inverse = new T.Quaternion(),
   globalForearm = new T.Quaternion();
-function placeArm(b, left, reach, pull, run, fall) {
+function placeArm(b, left, reach, pull, run, fall, pistol, action) {
   const index = left ? 10 : 13,
     upper = b[index],
     fore = b[index + 1],
     wrist = b[index + 2],
     gun = b[3];
-  if (left)
+  if (left && pistol) wristAt.set(0.049, -0.102 - 0.15 * pull, -0.332 + 0.04 * pull);
+  else if (left)
     wristAt.set(
       0.044 + 0.023 * reach,
       -0.063 - 0.069 * reach - 0.199 * pull,
@@ -1997,6 +2308,7 @@ function placeArm(b, left, reach, pull, run, fall) {
     );
   else wristAt.set(0.096, -0.091, -0.28);
   wristAt.applyQuaternion(gun.quaternion).add(gun.position);
+  if (left && action) wristAt.lerp(neutral.set(-0.175 + 0.069 * action, 0.49 + 0.18 * action, -0.61), action);
   if (fall > 0 && left) wristAt.lerp(neutral.set(-0.28, -0.05, 0.08), fall);
   armDir.subVectors(wristAt, upper.position);
   const l1 = fore.position.length(),
@@ -2224,7 +2536,23 @@ function updateActor(dt, a, p, t) {
     shroud,
     (jacket === '2' ? 1.23 : jacket === '1' ? 0.83 : 1) * (tip === '2' ? 1.26 : 1),
   );
-  placeArm(b, true, reach, pull, run, fall);
+  if (p.weapon === 'ROOK') {
+    b[3].position.z -= 0.145 * (1 - fall);
+    b[3].rotation.x += 0.125 * u.fire;
+    b[16].position.set(0.106, -0.111 - 0.147 * pull, -0.273 + 0.055 * pull);
+  }
+  const strike = actionClock(u, 'strike', p.melee, dt),
+    toss = actionClock(u, 'toss', p.throwing, dt);
+  const act =
+    alive && (strike > 0 || toss > 0)
+      ? 1 - clamp(abs(toss > 0 ? toss - 0.33 : strike - 0.36) / (toss > 0 ? 0.19 : 0.15), 0, 1)
+      : 0;
+  const arm = soft(0, 1, act);
+  b[3].rotation.x -= 0.65 * arm;
+  b[1].rotation.y -= 0.36 * arm;
+  b[1].rotation.x -= 0.14 * arm;
+  b[3].position.y -= 0.11 * arm;
+  placeArm(b, true, reach, pull, run, fall, p.weapon === 'ROOK', arm);
   placeArm(b, false, reach, pull, run, fall);
   // The recording supplies ankle targets. Resolve them against COW's
   // shorter uniformed legs, heel clearance, live heading and floor height.

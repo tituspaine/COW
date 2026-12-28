@@ -148,7 +148,7 @@
         <button id="play" class="primary">Deploy <b>››</b></button>
         <div id="squad"></div>
       </div>
-      <div class="tiny" id="build">0.6.1</div>
+      <div class="tiny" id="build">0.7.0</div>
     </section>
     <div id="deployScreen" class="hidden">
       <div>
@@ -171,16 +171,14 @@
       <div id="objective">
         <span id="direction" aria-hidden="true"></span><span id="range"></span><span id="zoneStatus"></span>
       </div>
-      <div id="firstMove" class="hidden">
-        Left thumb moves · Swipe right side to look · Drag Fire to track
-      </div>
+      <div id="firstMove" class="hidden">Drag Fire to track · Tap ammo to swap · Sprint + Low to slide</div>
       <canvas id="minimap" width="200" height="200" aria-label="Tactical map"></canvas>
       <div id="tags"></div>
       <div id="feed"></div>
       <div id="cross"><i></i><i></i><i></i><i></i><b></b></div>
       <div id="hitmark">×</div>
       <div id="notice"></div>
-      <div id="watch" class="hidden"><small id="watchTime"></small><b id="watchName"></b></div>
+      <div role="button" tabindex="0" aria-label="Spectating, tap to follow the next living teammate" id="watch" class="hidden"><small id="watchTime"></small><b id="watchName"></b></div>
       <section id="results" class="hidden">
         <div class="resultTitle">
           <h2 id="outcome"></h2>
@@ -198,11 +196,7 @@
         <div><b id="hp">100</b><span> / 100</span></div>
         <div class="healthtrack"><i id="hpbar"></i></div>
       </div>
-      <div class="ammo">
-        <small id="weaponName">VELA / R4</small>
-        <div><b id="ammo">30</b><span id="mag"> / 30</span></div>
-        <small id="reloadStatus">READY</small>
-      </div>
+      <div id="throwHint" class="hidden" role="status"></div>
       <div class="topcontrols">
         <button id="voice" title="Voice chat" disabled>MIC OFF</button><button id="chatButton">Chat</button
         ><button id="scoreButton">SCORE</button><button id="pause" aria-label="Pause"></button>
@@ -215,19 +209,65 @@
             <div id="nub"></div>
           </div>
         </div>
-        <div class="rightcontrols">
-          <button id="aim" class="round" aria-label="Aim down sights">ADS</button
-          ><button id="fire" class="round fire" aria-label="Fire">Fire</button
-          ><button id="hip" class="round" aria-label="Hip fire">Hip</button
-          ><button id="jump" class="round">Jump</button
-          ><button id="crouch" class="round" aria-label="Crouch or slide">Low</button
-          ><button id="reload" class="round" aria-label="Reload">↻</button>
+        <div class="rightcontrols" role="group" aria-label="Aim and movement">
+          <button id="aim" class="round" aria-label="Aim down sights" aria-pressed="false">
+            <span>ADS</span>
+          </button>
+          <button id="fire" class="round fire" aria-label="Fire">Fire</button>
+          <button id="hip" class="round" aria-label="Hip fire">Hip</button>
+          <button id="jump" class="round" aria-label="Jump" aria-keyshortcuts="Space">
+            <svg viewBox="0 0 24 20" aria-hidden="true"><path d="M12 15V2m-6 6 6-6 6 6M4 14v4h16v-4" /></svg>
+            <span>Jump</span>
+          </button>
+          <button
+            id="crouch"
+            class="round"
+            aria-label="Crouch or slide"
+            aria-keyshortcuts="C"
+            aria-pressed="false"
+          >
+            <svg viewBox="0 0 24 20" aria-hidden="true">
+              <circle cx="17" cy="4" r="2.4" />
+              <path d="M2 14h4l3.5-5L13 6l3.5 4H21M10 10l5 3-2 4h5M4 18h5" />
+            </svg>
+            <span id="stance">Low</span>
+          </button>
+          <button id="reload" class="round" aria-label="Reload" aria-keyshortcuts="R">
+            <svg viewBox="0 0 24 20" aria-hidden="true">
+              <path d="M19.7 11A8 8 0 1 1 18 5l1 1m0-5v5h-5" />
+            </svg>
+            <span>Load</span>
+          </button>
         </div>
       </div>
-      <div id="desktopHint">
-        Click to capture mouse &nbsp; / &nbsp; WASD move &nbsp; · &nbsp; Shift sprint &nbsp; · &nbsp; C slide
-        &nbsp; · &nbsp; R reload
+      <div id="belt" role="group" aria-label="Equipment">
+        <button id="throw" class="tool" aria-label="Throw smoke" aria-keyshortcuts="F">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M7 8h10v13H7zM7 12h10M7 17h10M10 8V5h5l5 5v7M10 3c-4 0-1-2-5-2" />
+          </svg>
+          <span>Smoke</span><strong id="smokeStock"></strong>
+        </button>
+        <button id="frag" class="tool" aria-label="Throw frag" aria-keyshortcuts="G">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M10 8V4h5l5 5v7M9 8h6c6 5 3 14-3 14S3 13 9 8ZM6.5 13h11m-11 4h11M12 8v14" />
+            <circle cx="7" cy="4" r="2.5" />
+          </svg>
+          <span>Frag</span><strong id="fragStock"></strong>
+        </button>
+        <button id="melee" class="tool" aria-label="Melee strike" aria-keyshortcuts="V">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M8 13 19 2h3l-3 7-8 7M5 11l8 8M7 14l-5 5 3 3 5-5M17 7l-6 6" />
+          </svg>
+          <span>Melee</span>
+        </button>
+        <button class="ammo" id="swap" aria-label="Switch weapon" aria-keyshortcuts="Q">
+          <small id="weaponName">VELA / R4</small>
+          <span class="clip"><b id="ammo">30</b><span id="mag"> / 30</span></span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h15l-4-4m5 14H5l4 4" /></svg>
+          <small id="reloadStatus">Ready</small>
+        </button>
       </div>
+      <div id="desktopHint">Click to aim · WASD move · Shift sprint · C slide · R reload</div>
       <div id="voiceStatus" role="status"></div>
     </section>
     <section id="careerPanel" class="overlay hidden">
@@ -318,9 +358,14 @@
         <label class="check"><input id="gyro" type="checkbox" /> Invert vertical aiming</label>
         <label class="check"><input id="stats" type="checkbox" /> Show frame rate</label>
         <p>
-          Move with your left thumb. Push forward to sprint, then tap Low to slide. Jump to stand back up.
-          Drag the right side to look. Hold Fire and drag to track. With auto aim-down-sights enabled, Hip
-          shoots without zoom. Tap ADS to keep your sights raised.
+          Move with your left thumb. Push forward to sprint and tap Low to slide. You stand up at the end
+          unless you tap Low again. Drag the right side to look. Hold Fire and drag to track. With auto
+          aim-down-sights enabled, Hip shoots without zoom. Tap ADS to keep your sights raised.
+        </p>
+        <p>
+          Tap your ammo to switch between your main weapon and the Rook pistol. Tap Melee for a close strike.
+          Tap Smoke or Frag to throw, or hold and drag to aim before releasing. Slide onto × to cancel. Sniper
+          only and Arsenal keep their fixed weapon rules.
         </p>
         <p>
           District moves through six sectors. Moving front has three. Hold the marked zone uncontested. Shoot
@@ -336,7 +381,8 @@
         </p>
         <p>
           Keyboard and mouse · WASD to move, Shift to sprint, C to crouch or slide, Space to jump, R to
-          reload, right click to aim, Tab for scores, Esc for the menu.
+          reload, right click to aim, Q to switch weapons, V for melee, F for smoke, G for frag, Tab for
+          scores and Esc for the menu.
         </p>
         <p>
           Mic is off by default. District uses squads of six. Code rooms can put both teams in the same voice

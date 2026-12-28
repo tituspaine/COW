@@ -1,3 +1,4 @@
+import { walkout } from './arrival.mjs';
 import { installTest } from './device.mjs';
 import { createRankings } from './rankings.mjs';
 import { stats } from './armory.mjs';
@@ -65,6 +66,19 @@ const anyMap = (r) => r === 'sabotage' || r === 'frontline';
 const cityCampaign = (r) => r === 'district' || r === 'crossing';
 const hasZone = () => cityCampaign(rule) || rule === 'control' || rule === 'patrol';
 const drags = new Map();
+const utilityKeys = { KeyQ: 'swap', KeyV: 'melee', KeyF: 'throw', KeyG: 'frag' };
+const gearAllowed = () => rule !== 'precision' && rule !== 'arsenal';
+let pendingTool = '',
+  toolSeq = 0,
+  toolDeadline = 0,
+  primed = null;
+const usingTool = () =>
+  !!(
+    me?.swapping > 0 ||
+    me?.throwing > 0 ||
+    me?.melee > 0 ||
+    ((pendingTool || toolSeq > (me?.seq ?? 0)) && performance.now() < toolDeadline)
+  );
 let chatOpen = false,
   manualAim = false,
   mouseDown = false,
@@ -112,6 +126,7 @@ let inp = {
     sprint: false,
     crouch: false,
     jump: false,
+    slide: false,
     reload: false,
   },
   keys = new Set(),
@@ -173,7 +188,8 @@ function syncMode(from) {
   }
 }
 syncMode('arena');
-if (Object.hasOwn(WEAPONS, get('weapon', 'VELA'))) $('kit').value = get('weapon', 'VELA');
+const savedWeapon = get('weapon', 'VELA');
+if (Array.from($('kit').options).some((option) => option.value === savedWeapon)) $('kit').value = savedWeapon;
 $('difficulty').value = get('practiceSkill', 'rookie');
 function menuChange() {
   mapName = $('arena').value;
@@ -359,6 +375,8 @@ $('play').onclick = () => {
 function resetInput() {
   keys.clear();
   drags.clear();
+  clearThrow();
+  resetTools();
   mouseDown = manualAim = edgeAim = false;
   fireMode = '';
   for (const el of [$('hip'), $('fire')]) el.classList.remove('held');
@@ -374,6 +392,7 @@ function resetInput() {
     aim: false,
     crouch: false,
     jump: false,
+    slide: false,
     reload: false,
     sprint: false,
   });
@@ -381,7 +400,7 @@ function resetInput() {
   $('joystick').classList.remove('fast');
   $('aim').classList.remove('on');
   $('aim').setAttribute('aria-pressed', 'false');
-  $('crouch').classList.remove('on');
+  setCrouch(false);
 }
 function start() {
   const stamp = ++session;
@@ -395,7 +414,8 @@ function start() {
   chatOpen = false;
   show('results', false);
   show('watch', false);
-  $('hud').classList.remove('debrief', 'watching');
+  $('hud').classList.remove('debrief', 'watching', 'legPause');
+  $('belt').classList.toggle('fixed', !gearAllowed());
   show('hip', prefs.autoADS);
   layout = matchMap(mapName);
   show('firstMove', false);
@@ -462,7 +482,10 @@ function start() {
       equip(world, weapon);
       await world.warmup(() => session === stamp);
       if (session !== stamp) return;
-      setText('progress', mode === 'offline' ? 'Starting practice' : 'Connecting to ' + room);
+      if (!prefs.reduced && !deviceTest.active() && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+        await walkout(world, () => session === stamp, audio, mapName, weapon);
+      if (session !== stamp) return;
+      setText('progress', mode === 'offline'  ? 'Starting practice' : 'Connecting to ' + room);
     } catch (e) {
       if (session !== stamp) return;
       console.error(e);
@@ -528,7 +551,8 @@ function leave(message = '') {
   show('pausePanel', false);
   show('scorePanel', false);
   show('settingsPanel', false);
-  show('deployScreen', false);
+  $('deployScreen').classList.remove('arrival','ember');
+    show('deployScreen', false);
   setText('menuStatus', message);
   setText('notice', '');
   world?.clearActors();
@@ -553,6 +577,7 @@ function receive(s) {
   players = s.players;
   layout = matchMap(mapName, s.zone);
   world.zoneState(s.zone);
+  world.ordnance(s);
   world.drops(s.drops || []);
   if (cityCampaign(rule) || rule === 'patrol') {
     const z = s.zone;
@@ -627,7 +652,7 @@ function receive(s) {
   const swapped = prev && me.weapon !== prev.weapon;
   if (swapped) {
     // Arsenal applies a 320ms draw delay before accepting another shot.
-    shotTime = now + (rule === 'arsenal' ? 320 : 0);
+    shotTime = now + (rule === 'arsenal' ? 320 : (me.swapping || 0) * 1000);
     if (rule === 'arsenal' && !s.finished) {
       hitTime = now + 1200;
       setText('confirm', WEAPONS[me.weapon].name + ' EQUIPPED');
@@ -644,8 +669,11 @@ function receive(s) {
     $('hud').classList.toggle('watching', !!watch);
     world.kick = world.flash = world.aimBlend = world.death = 0;
     injuryUntil = hitUntil = hitTime = 0;
-    if (watch) setText('watchName', watch.name + (watch.bot ? ' · AI' : ''));
+
   }
+  if (watch) setText('watchName', watch.name + (watch.bot ? ' · AI' : '') + (ally.length > 1 ? '   ›' : ''));
+  if (prev?.hp <= 0 && me.hp > 0 && !prefs.reduced && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+    $('world').animate?.([{filter:'brightness(.57) saturate(.45)'},{filter:'none'}],{duration:240,easing:'ease-out'});
   if (watch)
     setText(
       'watchTime',
@@ -654,9 +682,14 @@ function receive(s) {
         : 'Spectating · Redeploy in ' + Math.ceil(me.dead) + 's',
     );
   const viewer = watch || me;
-  if (world.gear.id !== viewer.weapon || world.gear.build !== viewer.build)
-    equip(world, viewer.weapon, viewer.build);
+  if (world.gear.id !== viewer.weapon || world.gear.build !== viewer.build) {
+    if (viewer.weapon === 'ROOK') {
+      world.buildWeapon('ROOK', viewer.build);
+      world.setReticle('dot', '#ffa55c');
+    } else equip(world, viewer.weapon, viewer.build);
+  }
   if (!prev) {
+    $('deployScreen').classList.remove('arrival','ember');
     show('deployScreen', false);
     if (matchMedia('(pointer: coarse)').matches && !get('touchGuide3', false)) {
       show('firstMove');
@@ -682,6 +715,10 @@ function receive(s) {
     $('team').style.color = me.team ? '#ff986a' : '#8acaff';
     lastHp = 100;
     shotTime = now;
+    clearThrow();
+    resetTools();
+    setCrouch(false);
+    inp.slide = false;
   }
   pending = pending.filter((x) => x.seq > me.seq).slice(-8);
   let next = { ...me };
@@ -708,7 +745,21 @@ function receive(s) {
   for (const e of s.events || []) {
     if (e.type === 'plant' || e.type === 'defuse' || e.type === 'detonate' || e.type === 'aid')
       audio.structure(e, viewer);
-    if (e.type === 'shot') {
+    if (
+      e.type === 'melee' ||
+      e.type === 'throw' ||
+      e.type === 'blast' ||
+      e.type === 'smoke' ||
+      e.type === 'swap'
+    ) {
+      audio.action(e, viewer);
+      if (e.type === 'throw' || e.type === 'blast') world.applyEvent(e, viewer.id, prefs.reduced);
+      if (e.type === 'melee' && e.id === id && e.hit) {
+        hitUntil = now + 145;
+        audio.hit(false);
+        $('hitmark').style.color = '#fff';
+      }
+    } else if (e.type === 'shot') {
       let mine = e.id === id,
         predictedShot = mine && localShots.length && now - localShots[0] < 1200;
       if (predictedShot) localShots.shift();
@@ -793,19 +844,27 @@ function receive(s) {
   setText('ammo', me.ammo);
   setText('mag', ' / ' + stats(WEAPONS[me.weapon], me.build).mag);
   setText('weaponName', WEAPONS[me.weapon].name);
+  const spare = me.secondary ? me.primary || weapon : 'ROOK';
+  const spareText = gearAllowed() ? spare + ' ' + (me.stowedAmmo ?? '') : '';
+  updateBelt(spareText);
+  setCrouch(inp.crouch);
   setText(
     'reloadStatus',
-    me.reloading > 0
-      ? 'RELOAD  ' + me.reloading.toFixed(1) + 's'
-      : me.ammo < 6
-        ? 'LOW AMMO'
-        : me.protect > 0
-          ? 'PROTECTED'
-          : me.slide > 0
-            ? 'SLIDE'
-            : me.sprint
-              ? 'SPRINT'
-              : '',
+    me.swapping > 0
+      ? 'SWITCHING'
+      : me.melee > 0
+        ? 'MELEE'
+        : me.throwing > 0
+          ? 'THROWING'
+          : me.reloading > 0
+            ? 'RELOAD  ' + me.reloading.toFixed(1) + 's'
+            : me.ammo < (me.secondary ? 3 : 6)
+              ? 'LOW AMMO'
+              : me.protect > 0
+                ? 'PROTECTED'
+                : me.slide > 0
+                  ? 'SLIDE'
+                  : spareText || (me.sprint ? 'SPRINT' : ''),
   );
   let live = players.filter((p) => !p.bot && !p.disconnected).length,
     bots = players.filter((p) => p.bot).length;
@@ -1089,6 +1148,12 @@ function togglePause() {
     frames = 0;
   }
 }
+$('watch').onclick = () => {
+  if (!watch || !me || me.hp > 0) return;
+  const alive = players.filter(p => p.team === me.team && p.hp > 0 && !p.disconnected);
+  if (alive.length > 1) watch = alive[(alive.findIndex(p => p.id === watch.id) + 1) % alive.length];
+};
+$('watch').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') $('watch').click(); };
 $('pause').onclick = togglePause;
 $('resume').onclick = togglePause;
 $('leave').onclick = () => leave();
@@ -1117,13 +1182,16 @@ function look(dx, dy, touching = false, elapsedMs = 16) {
     (touching && prefs.assist ? assistScale : 1);
   // A fast flick turns substantially farther; tiny tracking corrections retain 1:1 sensitivity.
   const boost = touching ? clamp((Math.abs(dx) / clamp(elapsedMs, 5, 40) - 0.24) / 1.05, 0, 1) : 0;
-  inp.yaw = angle(inp.yaw - dx * scale * (1 + boost * (inp.aim ? 0.33 : 1.32)));
+  inp.yaw = angle(inp.yaw - dx * scale * (1 + boost * (1.32 - 0.99 * (world?.aimBlend || 0))));
   inp.pitch = clamp(inp.pitch - dy * scale * (prefs.invert ? -1 : 1), -1.12, 1.12);
 }
 document.addEventListener('keydown', (e) => {
   if (!running || chatOpen) return;
   if (
-    ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'KeyC', 'KeyR', 'Escape', 'Tab'].includes(e.code)
+    ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'KeyC', 'KeyR', 'Escape', 'Tab'].includes(
+      e.code,
+    ) ||
+    Object.hasOwn(utilityKeys, e.code)
   )
     e.preventDefault();
   if (e.code === 'Escape' && !e.repeat) {
@@ -1136,6 +1204,10 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (!active()) return;
+  if (Object.hasOwn(utilityKeys, e.code)) {
+    if (!e.repeat) queueTool(utilityKeys[e.code]);
+    return;
+  }
   keys.add(e.code);
   if (e.code === 'KeyR') inp.reload = true;
   if (e.code === 'Space' && !e.repeat) queueJump();
@@ -1179,8 +1251,8 @@ function queueJump() {
   if (!me || me.hp <= 0) return;
   jumpTap = true;
   jumpUntil = performance.now() + 165;
-  inp.crouch = false;
-  $('crouch').classList.remove('on');
+  inp.slide = false;
+  setCrouch(false);
 }
 function feedback(now) {
   if (
@@ -1188,6 +1260,8 @@ function feedback(now) {
     !active() ||
     me.hp <= 0 ||
     me.reloading ||
+    usingTool() ||
+    primed ||
     me.ammo <= localShots.length ||
     roundState?.finished ||
     now < shotTime
@@ -1294,6 +1368,14 @@ function dragTarget(action) {
     if (action === 'jump') queueJump();
     if (action === 'crouch') toggleCrouch();
     if (action === 'reload') inp.reload = true;
+    if (action === 'swap' || action === 'melee') queueTool(action);
+    if ((action === 'throw' || action === 'frag') && canUse(action)) {
+      primed = { action, id: e.pointerId, cancel: false, box: $('aim').getBoundingClientRect() };
+      $('hud').classList.add('primed');
+      el.classList.add('held');
+      setText('throwHint', (action === 'frag' ? 'FRAG' : 'SMOKE') + ' · Release to throw · × cancels');
+      show('throwHint');
+    }
   };
   el.onpointermove = (e) => {
     const p = drags.get(e.pointerId);
@@ -1301,7 +1383,8 @@ function dragTarget(action) {
     deviceTest.touch();
     const dx = e.clientX - p.x,
       dy = e.clientY - p.y;
-    if (dx || dy) look(dx, dy, true, e.timeStamp - p.t);
+    const cancel = primed?.id === e.pointerId && cancelTarget(e);
+    if ((dx || dy) && !cancel) look(dx, dy, true, e.timeStamp - p.t);
     p.x = e.clientX;
     p.y = e.clientY;
     p.t = e.timeStamp;
@@ -1311,15 +1394,115 @@ function dragTarget(action) {
     el.onlostpointercapture =
       (e) => {
         if (drags.get(e.pointerId)?.action !== action) return;
+        if (primed?.id === e.pointerId) {
+          const toss = e.type === 'pointerup' && !cancelTarget(e);
+          clearThrow();
+          if (toss) queueTool(action);
+        }
         drags.delete(e.pointerId);
         triggerState();
       };
 }
-function toggleCrouch() {
-  inp.crouch = !inp.crouch;
-  $('crouch').classList.toggle('on', inp.crouch);
+function canUse(action) {
+  return (
+    active() &&
+    me?.hp > 0 &&
+    gearAllowed() &&
+    !usingTool() &&
+    !primed &&
+    (action !== 'frag' || me.frags > 0) &&
+    (action !== 'throw' || me.grenades > 0)
+  );
 }
-for (const name of ['look', 'fire', 'hip', 'aim', 'jump', 'crouch', 'reload']) dragTarget(name);
+function queueTool(action) {
+  if (!canUse(action)) return;
+  pendingTool = action;
+  // An old tap must never throw a grenade after a stalled connection recovers.
+  toolDeadline = performance.now() + 420;
+  inp.reload = fireTap = false;
+  $(action).classList.add('held');
+}
+function cancelTarget(e) {
+  const { box } = primed,
+    over =
+      e.clientX >= box.left - 5 &&
+      e.clientX <= box.right + 5 &&
+      e.clientY >= box.top - 5 &&
+      e.clientY <= box.bottom + 5;
+  if (over !== primed.cancel) {
+    primed.cancel = over;
+    $('hud').classList.toggle('cancelThrow', over);
+    setText(
+      'throwHint',
+      over
+        ? 'Release to cancel'
+        : (primed.action === 'frag' ? 'FRAG' : 'SMOKE') + ' · Release to throw · × cancels',
+    );
+  }
+  return over;
+}
+function clearThrow() {
+  if (!primed) return;
+  $(primed.action).classList.remove('held');
+  primed = null;
+  $('hud').classList.remove('primed', 'cancelThrow');
+  show('throwHint', false);
+}
+function resetTools() {
+  pendingTool = '';
+  toolSeq = toolDeadline = 0;
+  for (const el of $('belt').children) el.classList.remove('held');
+}
+function updateBelt(spare) {
+  if (!gearAllowed()) return;
+  setText('smokeStock', me.grenades ?? 0);
+  setText('fragStock', me.frags ?? 0);
+  const lock = usingTool();
+  for (const el of $('belt').children) {
+    const qty = el.id === 'frag' ? me.frags : el.id === 'throw' ? me.grenades : 1;
+    const label =
+      el.id === 'swap'
+        ? 'Switch to ' + spare
+        : el.id === 'melee'
+          ? 'Melee strike'
+          : (el.id === 'frag' ? 'Throw frag' : 'Throw smoke') + ', ' + (qty ?? 0) + ' remaining';
+    if (el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label);
+    el.classList.toggle('empty', !qty);
+    const disabled = String(!qty || lock);
+    if (el.getAttribute('aria-disabled') !== disabled) el.setAttribute('aria-disabled', disabled);
+    if (!lock && primed?.action !== el.id) el.classList.remove('held');
+  }
+}
+function setCrouch(on) {
+  inp.crouch = on;
+  const sliding = me?.slide > 0 || inp.slide;
+  $('crouch').classList.toggle('on', on || sliding);
+  if ($('crouch').getAttribute('aria-pressed') !== String(on))
+    $('crouch').setAttribute('aria-pressed', String(on));
+  setText('stance', on ? 'Stand' : sliding ? 'Slide' : 'Low');
+}
+function toggleCrouch() {
+  if (!me || me.hp <= 0) return;
+  const p = predicted || me;
+  if (
+    !inp.crouch &&
+    p.grounded &&
+    !p.crouch &&
+    !p.slideLock &&
+    Math.hypot(p.vx, p.vz) >= 3.5 &&
+    (p.sprint || inp.z > 0.34)
+  ) {
+    inp.slide = true;
+    setCrouch(false);
+  } else setCrouch(!inp.crouch);
+}
+for (const name of ['look', 'fire', 'hip', 'aim', 'jump', 'crouch', 'reload', ...Object.values(utilityKeys)])
+  dragTarget(name);
+for (const action of Object.values(utilityKeys))
+  $(action).onclick = (e) => {
+    // Support assistive technology activation without replaying a pointer tap.
+    if (e.detail === 0) queueTool(action);
+  };
 function sample() {
   let x = touch.x + (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
     z = touch.z + (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0),
@@ -1329,8 +1512,7 @@ function sample() {
   if (jumpTap && performance.now() > jumpUntil && me?.grounded === false) jumpTap = false;
   inp.jump = (jumpTap && me?.grounded !== false) || keys.has('Space');
   if (inp.jump && inp.crouch) {
-    inp.crouch = false;
-    $('crouch').classList.remove('on');
+    setCrouch(false);
   }
   inp.sprint =
     (keys.has('ShiftLeft') || Math.hypot(touch.x, touch.z) > 0.92) &&
@@ -1353,13 +1535,17 @@ function startSending() {
 }
 function sendInput() {
   let ok = active() && me.hp > 0;
+  const action = ok && performance.now() < toolDeadline ? pendingTool : '';
+  const trigger = ok && !action && !primed;
   let i = {
     ...inp,
     x: ok ? inp.x : 0,
     z: ok ? inp.z : 0,
     aim: ok && (fireTap && !inp.fire ? edgeAim : inp.aim),
-    fire: ok && (inp.fire || fireTap),
-    fireTap: ok && fireTap,
+    fire: trigger && (inp.fire || fireTap),
+    fireTap: trigger && fireTap,
+    slide: ok && inp.slide,
+    ...(action ? { [action]: true } : {}),
     jump: ok && inp.jump,
     reload: ok && inp.reload,
     seq: ++seq,
@@ -1370,7 +1556,9 @@ function sendInput() {
   } else if (transport.send({ type: 'input', ...i })) pending.push(i);
   else return;
   if (pending.length > 15) pending.shift();
-  inp.reload = false;
+  if (action) toolSeq = i.seq;
+  pendingTool = '';
+  inp.slide = inp.reload = false;
   if (i.jump || !ok) jumpTap = false;
   fireTap = false;
 }
@@ -1411,7 +1599,7 @@ function markers(view) {
       const { x, z } = a.position,
         y = 1.91 + a.position.y - 0.38 * a.userData.duck;
       let pt = world.project(x, y - 0.64, z);
-      if (!pt || !lineOfSight(view, p, layout)) continue;
+      if (!pt || !lineOfSight(view, p, layout, roundState.smokes)) continue;
       let centered = Math.hypot(pt.x * world.camera.aspect, pt.y) < 0.15 + Math.min(0.4, 0.65 / d);
       if (!ally && centered) assistScale = 0.68;
       if (ally || centered || d < 13) label(x, y, z, ally ? '◆ ' + p.name : '◆', ally ? 'ally' : 'foe');
@@ -1525,7 +1713,7 @@ function frame(now) {
     show('firstMove', false);
     set('touchGuide3', true);
   }
-  show('cross', me.hp > 0 && !me.reloading && world.aimBlend < 0.48);
+  show('cross', me.hp > 0 && !me.reloading && (primed || world.aimBlend < 0.48));
   $('cross').style.transform =
     'translate(-50%,-50%) scale(' +
     (1 + Math.min(0.6, world.kick * 6) + Math.min(1, Math.hypot(view.vx, view.vz) / 6) * 0.26) +

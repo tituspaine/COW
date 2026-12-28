@@ -1,3 +1,4 @@
+import { landmarks, serviceTracks } from './landmarks.mjs';
 import { horizon } from './horizon.mjs';
 import { dressStreet } from './street.mjs';
 import { BUILDINGS, CITY } from './interiors.mjs';
@@ -19,7 +20,7 @@ function photo(name) {
   return tex;
 }
 export function preload(map) {
-  for (const n of [
+  return [
     'concrete_road_barrier_02',
     'concrete_wall_007',
     'rusty_painted_metal',
@@ -40,9 +41,8 @@ export function preload(map) {
           'cobblestone_pavement',
         ]
       : []),
-    ...(map !== 'meridian' ? ['harbor-sky', 'asphalt_02'] : ['alpine-sky', 'snow_02', 'snow_04']),
-  ])
-    photo(n);
+    ...(map !== 'meridian' ? [map === 'crossing' ? 'crossing-sky' : 'harbor-sky', 'asphalt_02'] : ['alpine-sky', 'snow_02', 'snow_04']),
+  ].map(photo);
 }
 function paintMap(blocks, snow, quay) {
   const c = document.createElement('canvas');
@@ -134,6 +134,7 @@ function paintMap(blocks, snow, quay) {
       }
     b.restore();
   }
+  if (!quay) serviceTracks(b, snow, blocks);
   const texture = new T.CanvasTexture(c);
   texture.flipY = false;
   texture.anisotropy = 1;
@@ -150,10 +151,10 @@ function signAtlas(snow) {
     ctx.translate(0, 64 * i);
     ctx.scale(2, 1);
     let label = [
-      '01  /  TRANSIT',
-      '02  /  DEPOT',
-      '03  /  SERVICE',
-      '04  /  FREIGHT',
+      snow ? '01  /  TELEMETRY' : '01  /  TRANSIT',
+      snow ? '02  /  UPLINK' : '02  /  DEPOT',
+      snow ? '03  /  BATTERIES' : '03  /  SERVICE',
+      snow ? '04  /  RESCUE' : '04  /  FREIGHT',
       'NORTH   ››',
       '‹‹   SOUTH',
       '⚠   HIGH VOLTAGE',
@@ -329,7 +330,7 @@ export function terrain(scene, name) {
     snow = map.theme === 'snow',
     rn = rnd(snow ? 987 : 19);
   const quay = name === 'crossing';
-  const sky = photo(snow ? 'alpine-sky' : 'harbor-sky'),
+  const sky = photo(quay ? 'crossing-sky' : snow ? 'alpine-sky' : 'harbor-sky'),
     hue = {
       value: new T.Vector3(...(quay ? [0.415, 0.501, 0.55] : snow ? [0.75, 0.81, 0.87] : [0.62, 0.69, 0.74])),
     };
@@ -341,7 +342,7 @@ export function terrain(scene, name) {
       uniforms: { tex: { value: sky }, hazeColor: hue },
       vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.);}`,
       fragmentShader: `varying vec2 vUv;uniform sampler2D tex;uniform vec3 hazeColor;
- void main(){vec3 c=texture2D(tex,vec2(vUv.x+${snow ? '.12' : '.24'},vUv.y-${snow ? '.066' : '.004'})).rgb;gl_FragColor=vec4(mix(hazeColor,c*${quay ? 'vec3(.85,.89,.93)' : 'vec3(1.)'},smoothstep(.46,.54,vUv.y)),1.);}`,
+ void main(){vec3 c=texture2D(tex,vec2(${quay ? '1.446-vUv.x' : snow ? 'vUv.x+.12' : 'vUv.x+.24'},vUv.y-${snow ? '.066' : '.004'})).rgb;gl_FragColor=vec4(mix(hazeColor,c,smoothstep(${quay ? '.477,.523' : '.46,.54'},vUv.y)),1.);}`,
     }),
   );
   dome.frustumCulled = false;
@@ -716,6 +717,7 @@ export function terrain(scene, name) {
       }
     }
   }
+  landmarks(name, map, { box, face, wall, beam, lights });
   for (const [keyName, b] of batches) {
     const ferry = keyName.startsWith('boat'),
       key = ferry ? keyName.slice(4) : keyName,

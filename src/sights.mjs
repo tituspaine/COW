@@ -15,7 +15,7 @@ import { createInspection } from './equipment.mjs';
 const $ = (id) => document.getElementById(id);
 const defaults = { VELA: ['ring', '#ff4936'], ARK: ['dot', '#a5ff53'], TERN: ['chevron', '#ffbb45'] };
 const titles = ['Alpha', 'Bravo', 'Charlie'];
-const ids = Object.keys(WEAPONS);
+const ids = Object.keys(WEAPONS).filter((id) => id !== 'ROOK');
 const names = {
   mag: 'Rounds',
   reload: 'Reload',
@@ -289,6 +289,11 @@ export function sights(get, set) {
     else close();
   });
   const equip = (world, key, build) => {
+    if (key === 'ROOK') {
+      world.buildWeapon(key, build);
+      world.setReticle('dot', '#ffa55c');
+      return;
+    }
     const a = active(saved[key]);
     world.buildWeapon(key, build ?? a.code);
     world.setReticle(a.shape, a.tint);

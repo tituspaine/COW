@@ -2128,3 +2128,278 @@ p {
   line-height: 1.25;
   color: #bccbcc;
 }
+
+/* Align the inventory with the existing right-thumb controls, leaving the
+   center free for tracking. Only the buttons intercept touches. */
+#hud {
+  --tool-edge: max(10px, calc(env(safe-area-inset-right) + 4px));
+  --tool-bottom: max(7px, calc(env(safe-area-inset-bottom) + 2px));
+}
+#hud .rightcontrols {
+  bottom: calc(var(--tool-bottom) + 57px);
+  right: var(--tool-edge);
+  grid-template-columns: 52px 69px 52px;
+  grid-template-rows: 62px 46px;
+  gap: 8px 10px;
+  pointer-events: none;
+}
+#hud .round {
+  border: 1px solid #edf7ff75;
+  box-shadow: 0 0 0 2px #07121d27;
+  background: #0b192254;
+  width: 46px;
+  height: 46px;
+  font:
+    800 14px/1 Barlow,
+    sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0;
+  place-content: center;
+  gap: 1px;
+}
+#hud :is(.round, #belt) svg {
+  width: 21px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px #0712208c);
+}
+#hud :is(#jump, #crouch, #reload) {
+  font-size: 10px;
+  transform: none;
+}
+#hud #fire {
+  width: 66px;
+  height: 66px;
+  border: 1.5px solid #ffcd84;
+  background: radial-gradient(circle, #ed9f393b 59%, #121c2459 61%);
+  font-size: 17px;
+}
+#hud .round:is(:active, .on, .held) {
+  color: #ffe3ac;
+  background: #774a2196;
+  border-color: #ffc77a;
+  box-shadow: 0 0 0 3px #ffb84c4a;
+}
+#belt {
+  position: absolute;
+  right: var(--tool-edge);
+  bottom: var(--tool-bottom);
+  display: flex;
+  pointer-events: none;
+  border: 1px solid #d0dee62e;
+  background: linear-gradient(125deg, #0b182068, #08121ac9);
+  border-radius: 9px;
+  color: white;
+  font:
+    800 11px/1 Barlow,
+    sans-serif;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 2px #031018;
+}
+#belt button {
+  position: relative;
+  height: 48px;
+  pointer-events: auto;
+  touch-action: none;
+  border: 0;
+  color: inherit;
+  background: none;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 2px;
+  text-transform: uppercase;
+  text-shadow: inherit;
+}
+#belt button + button {
+  border-left: 1px solid #dbe6ed2b;
+}
+#belt .tool {
+  width: 44px;
+  font:
+    800 11px/1 Barlow,
+    sans-serif;
+}
+#belt .tool svg {
+  width: 22px;
+  height: 22px;
+}
+#belt strong {
+  position: absolute;
+  right: 4px;
+  top: 5px;
+  color: #ffca7b;
+  font:
+    800 12px/1 Barlow,
+    sans-serif;
+}
+#belt .tool.empty {
+  opacity: 0.46;
+}
+#belt button:is(.held, :active) {
+  background: #ffc67636;
+  color: #ffca7b;
+}
+#belt .ammo {
+  right: auto;
+  bottom: auto;
+  width: 77px;
+  padding: 0 6px;
+  justify-items: start;
+  white-space: nowrap;
+  text-align: left;
+  gap: 1px;
+  font-variant-numeric: tabular-nums;
+}
+#belt .ammo svg {
+  position: absolute;
+  right: 4px;
+  top: 15px;
+  width: 17px;
+  height: 17px;
+  color: #ffcb7e;
+}
+#belt .ammo .clip {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  color: white;
+}
+#belt .ammo b {
+  font:
+    800 22px/0.9 Barlow,
+    sans-serif;
+}
+#belt .ammo small {
+  font:
+    800 10px/1 Barlow,
+    sans-serif;
+  letter-spacing: 0.035em;
+}
+#belt #mag {
+  font:
+    800 12px/1 Barlow,
+    sans-serif;
+}
+#belt #reloadStatus {
+  margin: 0;
+  color: #ffcc81;
+}
+#belt.fixed .tool,
+#belt.fixed .ammo svg,
+#hud:is(.legPause, .watching) #belt {
+  display: none;
+}
+#belt.fixed .ammo {
+  pointer-events: none;
+}
+#belt.fixed .ammo {
+  justify-items: end;
+}
+#throwHint {
+  position: absolute;
+  top: calc(50% + 27px);
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 4px;
+  padding: 5px 8px;
+  background: #0c1724ab;
+  font:
+    800 13px/1 Barlow,
+    sans-serif;
+  letter-spacing: 0.03em;
+  color: #ffd38c;
+  pointer-events: none;
+}
+#hud.primed #aim span,
+#hud.primed :is(#confirm, #firstMove) {
+  display: none;
+}
+#hud.primed #aim {
+  color: #ffc691;
+  border-color: currentColor;
+  background: #2e202088;
+}
+#hud.primed #aim:after {
+  content: '×';
+  font:
+    400 25px/1 Arial,
+    sans-serif;
+}
+#hud.cancelThrow #aim {
+  color: white;
+  background: #af422abb;
+}
+@media (pointer: fine) {
+  #belt button:after {
+    position: absolute;
+    top: -14px;
+    content: attr(aria-keyshortcuts);
+    color: #fff;
+    font:
+      800 11px/1 Barlow,
+      sans-serif;
+  }
+  #belt.fixed .ammo:after {
+    display: none;
+  }
+}
+@media (max-height: 340px), (orientation: portrait) {
+  #hud .rightcontrols {
+    grid-template-columns: 44px 60px 44px;
+    grid-template-rows: 56px 44px;
+    gap: 6px;
+    bottom: calc(var(--tool-bottom) + 54px);
+  }
+  #hud .round {
+    width: 44px;
+    height: 44px;
+  }
+  #hud #fire {
+    width: 58px;
+    height: 58px;
+  }
+  #belt button {
+    height: 44px;
+  }
+}
+@media (orientation: portrait) {
+  #hud #belt {
+    bottom: calc(var(--tool-bottom) + 28px);
+  }
+  #hud .rightcontrols {
+    bottom: calc(var(--tool-bottom) + 84px);
+  }
+  #hud #firstMove {
+    bottom: var(--tool-bottom);
+    font-size: 11px;
+  }
+  #hud #throwHint {
+    top: calc(50% - 60px);
+    white-space: nowrap;
+  }
+}
+@media (orientation: landscape) and (max-width: 680px) {
+  #firstMove {
+    max-width: 32vw;
+    white-space: normal;
+    text-align: center;
+  }
+}
+#deployScreen.arrival {
+  background:linear-gradient(0deg,#030610a8,transparent 40%),linear-gradient(90deg,#03061070,transparent 50%);
+  cursor:pointer;align-items:flex-end;padding-bottom:max(7vh,env(safe-area-inset-bottom));
+}
+#deployScreen.arrival div {width:auto;gap:5px;border-left:3px solid #76ceed;padding-left:14px}
+#deployScreen.arrival.ember div{border-color:#ff7a54}
+#deployScreen.arrival #approach{color:#e6eeef;font-size:13px;letter-spacing:.14em}
+#deployScreen.arrival #target{letter-spacing:.035em}
+#deployScreen.arrival #cancelDeploy {position:absolute;right:var(--l);top:max(14px,env(safe-area-inset-top));border:0;background:none;width:auto;color:#fffc}
+#deployScreen.arrival + #hud{visibility:hidden}
+#hud #watch{pointer-events:auto;cursor:pointer;min-height:44px;touch-action:manipulation}

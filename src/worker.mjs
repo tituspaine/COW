@@ -1,3 +1,4 @@
+import { matchClock } from './clock.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import {
   VERSION,
@@ -212,7 +213,10 @@ export class MatchRoom extends DurableObject {
       map: this.match.mapName,
       voiceScope: this.match.voiceScope,
     });
-    if (!this.timer) this.timer = setInterval(() => this.step(), TICK * 1000);
+    if (!this.timer) {
+      const pulse = matchClock(Date.now(), TICK * 1000, () => this.step());
+      this.timer = setInterval(() => pulse(Date.now()), TICK * 1000);
+    }
     return new Response(null, { status: 101, webSocket: client });
   }
   current(peer) {
@@ -516,7 +520,7 @@ export class MatchRoom extends DurableObject {
         this.match,
         peer.id,
         name,
-        validKey(WEAPONS, x.weapon) ? x.weapon : 'VELA',
+        x.weapon !== 'ROOK' && validKey(WEAPONS, x.weapon) ? x.weapon : 'VELA',
         false,
         undefined,
         x.builds,
@@ -661,7 +665,7 @@ export class MatchRoom extends DurableObject {
         const i = p.input;
         if (
           i.fire ||
-          i.jump ||
+          i.jump || i.slide || i.swap || i.melee || i.throw || i.frag ||
           Math.abs(i.x) + Math.abs(i.z) > 0.1 ||
           Math.abs(i.yaw - p.yaw) > 0.015 ||
           Math.abs(i.pitch - p.pitch) > 0.015

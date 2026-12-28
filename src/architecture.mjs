@@ -956,7 +956,7 @@ function makeOpenings(scene, photo, voltage) {
         voltage,
         albedo: { value: photo(glass ? 'quay' : 'interior') },
         ...(glass
-          ? { sky: { value: photo('harbor-sky') }, smear: { value: photo('concrete_wall_007') } }
+          ? { sky: { value: photo('crossing-sky') }, smear: { value: photo('concrete_wall_007') } }
           : {}),
       },
       vertexShader: `varying vec2 st;varying vec3 pos;varying float shade;

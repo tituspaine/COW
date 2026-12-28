@@ -536,7 +536,8 @@ export function createSound() {
     const amp = local ? 0.59 : (0.41 * transmit) / (1 + distance * 0.075);
     const marksman = e.weapon === 'TERN',
       compact = e.weapon === 'ARK',
-      rate = (marksman ? 0.82 : compact ? 1.18 : 1) * random(0.966, 1.034);
+      pistol = e.weapon === 'ROOK',
+      rate = (marksman ? 0.82 : pistol ? 1.34 : compact ? 1.18 : 1) * random(0.966, 1.034);
     const delay = distance / 343,
       cutoff =
         (rear ? 0.715 : 1) *
@@ -547,10 +548,10 @@ export function createSound() {
               ? 1550
               : 840
           : Math.max(2100, (marksman ? 10100 : 14600) / (1 + distance * 0.062)));
-    const report = distance > 31 ? 'distant' : marksman ? 'tern' : compact ? 'ark' : 'vela';
+    const report = distance > 31 ? 'distant' : marksman ? 'tern' : (compact || pistol) ? 'ark' : 'vela';
     play(
       sounds[report] ? report : 'blast',
-      amp * (compact ? 0.79 : 1),
+      amp * (pistol ? 0.68 : compact ? 0.79 : 1),
       rate,
       pan,
       cutoff,
@@ -564,6 +565,9 @@ export function createSound() {
       if (marksman) {
         play('noise', 0.225, 0.8, -0.23, 650, 0.023, true, 0.36);
         play('seat', 0.093, 0.69, 0.37, 4890, 0.126, true);
+      } else if (pistol) {
+        play('rack', 0.103, 1.37, 0.19, 8700, 0.016, false, 0, true);
+        play('click', 0.061, 1.3, -0.08, 6500, 0.066, false, 0, true);
       } else if (compact) {
         play('clip', 0.121, 1.42, 0.28, 7480, 0.013, false, 0.066, true);
       } else play('click', 0.093, random(1.12, 1.24), 0.43, 7300, 0.042, false, 0.06, true);
@@ -575,6 +579,34 @@ export function createSound() {
         Math.abs(dx * Math.cos(e.yaw) - dz * Math.sin(e.yaw)) < 1.28
       )
         play('noise', 0.125, 1.1, -pan * 0.7, 8300, path / 780, false, 0.054);
+    }
+  }
+  // Action foley follows the source, including a projectile away from its owner.
+  function action(e, me) {
+    if (!enabled || !playing || !me || ctx?.state !== 'running') return;
+    const far = e.type === 'blast' || e.type === 'smoke';
+    const own = !far && e.id === me.id;
+    const x = e.x - me.x, z = e.z - me.z, d = own ? 0 : Math.hypot(x,z);
+    if (!Number.isFinite(d) || d > (far ? 110 : 17)) return;
+    const yaw = me.yaw || 0, h = (me.y || 0) + (me.crouch ? 1.23 : 1.6);
+    const blocked = d > 1 && sightDistance(me.x,h,me.z,x/d,((e.y || 0)+0.6-h)/d,z/d,layout,d) < d - 0.08;
+    const pan = own ? 0.06 : (x*Math.cos(yaw) - z*Math.sin(yaw)) / Math.max(1,d);
+    const v = (blocked ? .38 : 1) / (1 + d * (far ? .072 : .24)), delay = d / 343;
+    const cue = (name,gain,rate,hz,at=0,tail=0) =>
+      play(name,gain*v,rate,pan,blocked ? Math.min(970,hz) : hz,delay+at,true,tail,own || far);
+    if(e.type==='swap'){
+      cue('noise',.113,.86,1800,0,.21);cue('latch',.127,1.12,6500,.09);cue('seat',.08,1.14,3600,.18);
+    }else if(e.type==='throw'){
+      cue('click',.124,1.14,4900);cue('noise',.118,.94,1700,.045,.25);
+    }else if(e.type==='melee'){
+      cue('noise',.19,1.11,1850,0,.22);
+      if(e.hit){cue('seat',.22,.59,1050,.07);resonance(162,56,.16*v,pan,.12,delay+.077);}
+    }else if(e.type==='smoke'){
+      cue('clang',.125,.83,3200);
+      for(let i=0;i<4;i++)cue('noise',.144-i*.023,.87,4800,.02+i*.21,.87);
+    }else if(e.type==='blast'){
+      cue('blast',.65,.59,8200);cue('distant',.33,.69,1600,.067);cue('noise',.34,.69,810,.074,.88);
+      resonance(134,40,.21*v,pan,.46,delay);
     }
   }
   function hit(kill = false) {
@@ -862,7 +894,8 @@ export function createSound() {
     if (level === 'meridian') return 'snow';
     const room = roomAt(p);
     if (!room) {
-      if (level !== 'crossing' || (p.y || 0) > 1) return 'pavement';
+      if (level === 'harbor') return 'wet';
+      if ((p.y || 0) > 1 || (Math.abs(p.x) < 10.4 && Math.abs(p.z) < 9.5)) return 'pavement';
       return p.x < -52 ? 'gravel' : 'wet';
     }
     if (Math.abs(p.x - room.stairX) < 1 && Math.abs(p.z - room.z) < 2.5) return 'steel';
@@ -1038,5 +1071,5 @@ export function createSound() {
     }
     voices.clear();
   }
-  return { init, menu, music, test, wake, update, shot, hit, stop, battle, contact, structure };
+  return { init, menu, music, test, wake, update, shot, action, hit, stop, battle, contact, structure };
 }

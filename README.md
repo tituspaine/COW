@@ -1,8 +1,16 @@
 # COW Mobile
 
-[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.6.1
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.7.0
 
 An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The service worker downloads all three maps and the game shell for offline practice. Allow the first installation to finish before going offline.
+
+## 0.7.0 field equipment and locations
+
+- Both teams walk into the arena in a short in-engine sequence before joining. Tap to skip. Reduced motion bypasses it. Tap the spectator name to switch between living teammates.
+- Tap the ammunition counter or press Q to switch between your primary and ROOK. Tap the blade or press V for melee. Hold smoke (F) or frag (G), adjust your aim and release. On touch, drag to the cancel marker to put it away. Precision and Arsenal restrict this equipment.
+- A running slide lasts 0.82 seconds. Tap Low during the slide to stay down. Surface grip and projectile bounces differ on wet concrete, snow, gravel and indoor floors. A fast throw breaks glass. Cover can break while shielding players from the same explosion. Smoke can visually extend through thin walls.
+- White Meridian uses a rescaled real valley profile and wind in the treetops. Harbor Nine has moving shipping traffic. Last Crossing has a distinct dusk sky, window reflections and a terminal clock. The new backgrounds are scenery beyond the playable bounds.
+- [Valley data and rebaking](third-party/relief.md) · [Dusk photography](third-party/crossing-sky.md) · [City mesh preparation](third-party/city-tile.md)
 
 ## 0.6.1 movement and sound
 
@@ -41,7 +49,7 @@ All 22 waterfront buildings across the 125 × 144 metre island have open entranc
 - **Career** records completed online matches on this browser only. The result screen lists MVP and top three, with points for objective play. Clearing web data clears this local progression.
 - **Chat** supports Team, Match, Direct and optional World text. Direct messages are routed through the game server. World is an unmoderated opt-in live channel across rooms. Blocks use a browser identity that can be reset. No server chat archive or verified account is provided.
 - **Two-device audio check** at [/voice-pair](https://cow-mobile.tituspainework.workers.dev/voice-pair) compares synthetic signal reception between two clients. Share its link and press Start on each. Both devices must report audio received. The server compares the network providers and public addresses without sharing the values. It does not test microphone permissions or physical audio hardware.
-- **Touch** moves on the left and aims on the right. Push forward to sprint, then tap Low to slide. Low toggles crouching. Tap ADS to use the sights. Hold and drag Fire to track targets while firing. The circular arrow reloads.
+- **Touch** moves on the left and aims on the right. Push forward to sprint, then tap Low to slide and automatically stand. At walking pace Low toggles crouching. Tap ADS to use the sights. Hold and drag Fire to track targets while firing. The circular arrow reloads.
 - **Desktop** uses click-to-capture, WASD, Shift, C, Space, R, left and right mouse buttons, Tab and Esc.
 - **Voice** starts off. Tap Mic in a live match to request microphone access. District uses voice squads of up to six players. Public squads stay on the same side, while code rooms group friends by join order across both sides. In the other modes public voice is for teammates and code rooms use open room voice. Both parties must opt in. Select Score to mute individual players. Tap Mic again to disconnect. Backgrounding or losing the connection releases microphone capture. Tap to rejoin voice when back. Direct peer connections may disclose IP addresses. Voice is unmoderated and the app does not record calls.
 - **Voice network check** in lobby settings opens [a private network test](https://cow-mobile.tituspainework.workers.dev/voice-check). It tests both Cloudflare TURN and two-way packet delivery on the match connection without touching the microphone. This validates the relay on that network, independent of speaker output and cross-device tests.

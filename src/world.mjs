@@ -1,3 +1,4 @@
+import { shipTraffic } from './traffic.mjs';
 import { bakeSun, receiveSun, shadeWeapon } from './sun.mjs';
 import { waterfront } from './waterfront.mjs';
 import { BUILDINGS, nearBuilding } from './interiors.mjs';
@@ -5,7 +6,7 @@ import * as T from 'three';
 import { stats } from './armory.mjs';
 import { angle, clamp, MAPS, WEAPONS } from './sim.mjs';
 import { terrain, preload } from './terrain.mjs';
-import { installEquipment } from './equipment.mjs';
+import { installEquipment, throwableGeometry } from './equipment.mjs';
 const V = T.Vector3;
 const damp = (a, b, s, t) => a + (b - a) * (1 - Math.exp(-s * t));
 const shotColor = new T.Color();
@@ -23,6 +24,93 @@ function release(root) {
     }
   });
 }
+// Tileable turbulence for smoke. The camera can enter the volume, so use the
+// ray's front surface as its depth, not the face of a billboard. The server's
+// changing radius remains the occlusion boundary on every quality setting.
+function smokeField(scene) {
+  const n = 128,
+    samples = new Uint8Array(n * n);
+  let seed = 93772;
+  for (const pitch of [4, 8, 16, 32, 64]) {
+    const noise = Float32Array.from(
+      { length: pitch * pitch },
+      () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296,
+    );
+    const value = (x, y) => noise[(x % pitch) + (y % pitch) * pitch];
+    const weight = 112 * Math.pow(4 / pitch, 0.74);
+    for (let j = 0; j < n * n; j++) {
+      const x = ((j % n) * pitch) / n,
+        y = (Math.floor(j / n) * pitch) / n,
+        i = Math.floor(x),
+        k = Math.floor(y);
+      const a = (x - i) ** 2 * (3 - 2 * (x - i)),
+        b = (y - k) ** 2 * (3 - 2 * (y - k));
+      samples[j] += Math.round(
+        weight *
+          ((value(i, k) * (1 - a) + value(i + 1, k) * a) * (1 - b) +
+            (value(i, k + 1) * (1 - a) + value(i + 1, k + 1) * a) * b),
+      );
+    }
+  }
+  const noise = new T.DataTexture(samples, n, n, T.RedFormat);
+  noise.wrapS = noise.wrapT = T.RepeatWrapping;
+  noise.magFilter = noise.minFilter = T.LinearFilter;
+  noise.needsUpdate = true;
+  const mat = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: T.BackSide,
+    uniforms: { albedo: { value: noise }, clock: { value: 0 } },
+    vertexShader: `
+    varying vec3 point,center; varying float radius;
+    void main(){
+      center=instanceMatrix[3].xyz;
+      radius=instanceMatrix[0][0];
+      point=center+position*(radius*1.22);
+      gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
+    }`,
+    fragmentShader: `
+    varying vec3 point,center; varying float radius;
+    uniform mat4 projectionMatrix;
+    uniform sampler2D albedo;
+    uniform float clock;
+    void main(){
+      vec3 v=normalize(point-cameraPosition),to=center-cameraPosition;
+      float d=dot(to,v),r2=radius*radius;
+      // Thin, turbulent wisps around a dense server-authoritative core.
+      float miss2=max(0.,dot(to,to)-d*d);
+      float h2=r2*1.3456-miss2;
+      if(h2<=0.)discard;
+      float h=sqrt(h2),nearT=max(0.,d-h),len=d+h-nearT;
+      if(len<=0.)discard;
+      vec3 entry=cameraPosition+nearT*v;
+      vec4 clip=projectionMatrix*viewMatrix*vec4(entry,1.);
+      gl_FragDepth=clip.w>.055?max(0.,clip.z/clip.w*.5+.5):0.;
+      vec3 local=(entry-center+v*min(.75,len*.31))/radius;
+      vec2 p=vec2(local.x+local.z*.81,local.y-.22*local.x+.3*local.z)+center.xz*.15;
+      float t=clock*.037;
+      float a=texture2D(albedo,p*.31-vec2(t*.6,t)).r;
+      float b=texture2D(albedo,p*.85+vec2(a*.18+t*.26,-t*1.51)).r;
+      float c=texture2D(albedo,p*1.8-vec2(t*.18,2.31*t+b*.28)).r;
+      float f=.54*a+.31*b+.15*c;
+      float light=clamp(.48+.27*local.y-.1*local.x+1.26*(f-.45),0.,1.);
+      vec3 color=mix(vec3(.197,.216,.224),vec3(.765,.786,.79),light);
+      float edge=1.-smoothstep(.81,1.16,sqrt(miss2)/radius-(f-.475)*.72);
+      edge*=smoothstep(0.,.42,len/radius);
+      edge=max(edge,1.-smoothstep(.7,1.,dot(to,to)/r2));
+      float density=1.-exp(-len*(2.9+f*1.4));
+      gl_FragColor=vec4(color,density*edge);
+    }`,
+  });
+  const mesh = new T.InstancedMesh(new T.SphereGeometry(1, 15, 12), mat, 24);
+  mesh.frustumCulled = false;
+  mesh.count = 0;
+  mesh.visible = false;
+  mesh.renderOrder = 2;
+  scene.add(mesh);
+  return mesh;
+}
+
 export class World {
   constructor(canvas, quality = 'auto') {
     const r = (this.renderer = new T.WebGLRenderer({
@@ -106,6 +194,11 @@ export class World {
     this.kick = this.flash = this.bob = this.aimBlend = this.duck = this.roll = this.death = 0;
     if (this.mapName === name) {
       this.clearActors();
+      this.ordnance({});
+      this.detonationAge = 1;
+      this.fireball.visible = false;
+      if (this.glove) this.glove.root.visible = false;
+      for (const item of this.payloads) item.visible = false;
       this.drops([]);
       this.scars.count = 0;
       this.scar = 0;
@@ -120,7 +213,7 @@ export class World {
     this.tags = null;
     this.dropList = [];
     this.mapName = name;
-    preload(name);
+    this.levelTextures = preload(name);
     const snow = name === 'meridian',
       scene = (this.scene = new T.Scene());
     scene.background = new T.Color(0xb5c0ca);
@@ -133,6 +226,7 @@ export class World {
     this.harbor = name === 'crossing' ? waterfront(scene) : null;
     this.floor.material.uniforms.mirror.value = this.rt.texture;
     this.sunTarget = bakeSun(this.renderer, scene, this.floor, name);
+    this.traffic = name === 'harbor' ? shipTraffic(scene) : null;
     this.newEffects();
     this.weatherGeo = new T.BufferGeometry();
     let pts = new Float32Array(380 * 6);
@@ -187,9 +281,8 @@ export class World {
     // On a cold map switch, WebGL compilation may finish before the new
     // photo layers decode. Keep the loading screen up briefly to avoid
     // rendering an untextured black sky or street on the first frame.
-    const maps = this.floor.material.uniforms;
     const until = performance.now() + 1750;
-    while (current() && performance.now() < until && (!maps.road.value.image || !maps.env.value.image)) {
+    while (current() && performance.now() < until && this.levelTextures.some((tex) => !tex.image)) {
       await new Promise((done) => setTimeout(done, 20));
     }
     if (!current()) return;
@@ -251,6 +344,93 @@ export class World {
       this.scene.add(this.zone);
     }
   }
+  ordnance(s) {
+    this.smokeState = s.smokes || [];
+    this.thrownState = s.projectiles || [];
+    if (this.clouds) this.clouds.visible = !!this.smokeState.length;
+    if (!this.thrownState.length) this.itemTracks.clear();
+    for (const id of this.itemTracks.keys()) {
+      if (!this.thrownState.some((p) => p.id === id)) this.itemTracks.delete(id);
+    }
+    // Interpolate the authoritative ballistic samples, preserving wall bounces.
+    for (const p of this.thrownState) {
+      if (!this.itemTracks.has(p.id)) this.itemTracks.set(p.id, new T.Vector3(p.x, p.y, p.z));
+    }
+  }
+  moveOrdnance(dt, t, reduced) {
+    const clouds = this.clouds;
+    clouds.count = Math.min(24, this.smokeState.length);
+    clouds.visible = clouds.count > 0;
+    if (clouds.visible) {
+      clouds.material.uniforms.clock.value = reduced ? 0 : t % 1000;
+      for (let i = 0; i < clouds.count; i++) {
+        const c = this.smokeState[i];
+        const r = Math.max(0.01, c.radius);
+        this.orbit.makeScale(r, r, r).setPosition(c.x, c.y, c.z);
+        clouds.setMatrixAt(i, this.orbit);
+      }
+      clouds.instanceMatrix.needsUpdate = true;
+    }
+    for (const m of this.payloads) m.count = 0;
+    for (const p of this.thrownState) {
+      const pos = this.itemTracks.get(p.id);
+      if (!pos) continue;
+      const m = this.payloads[p.kind === 'frag' ? 1 : 0];
+      if (m.count >= 24) continue;
+      const r = this.itemPose;
+      pos.x = damp(pos.x, p.x, 38, dt);
+      pos.y = damp(pos.y, p.y, 38, dt);
+      pos.z = damp(pos.z, p.z, 38, dt);
+      r.position.copy(pos);
+      r.rotation.set(p.ttl * 11.72, p.id * 0.4, p.ttl * 5.77);
+      const size = clamp(pos.distanceTo(this.camera.position) * 0.118, 1.07, 1.85);
+      r.scale.setScalar(size);
+      r.updateMatrix();
+      m.setMatrixAt(m.count++, r.matrix);
+    }
+    for (const m of this.payloads) {
+      m.visible = m.count > 0;
+      if (m.visible) m.instanceMatrix.needsUpdate = true;
+    }
+    this.detonationAge += dt;
+    this.fireball.visible = this.detonationAge < 0.36;
+    if (this.fireball.visible) {
+      const age = this.detonationAge;
+      this.fireball.position.y += dt * 1.35;
+      this.fireball.scale.setScalar(0.87 + 4.7 * age);
+      this.fireball.material.opacity = (1 - age / 0.36) ** 2 * 0.92;
+    }
+  }
+  detonate(e, reduced) {
+    if (!Number.isFinite(e.x + e.y + e.z)) return;
+    const flash = this.floor.userData.interior?.flash;
+    if (!reduced && flash) flash.set(e.x, e.y + 0.22, e.z, 1);
+    this.detonationAge = reduced ? 1 : 0;
+    this.fireball.position.set(e.x, e.y + 0.21, e.z);
+    const pieces = reduced ? 8 : 52;
+    for (let j = 0; j < pieces; j++) {
+      const k = (this.pi++ % 112) * 10,
+        angle = j * 2.4;
+      const glint = j % 3 === 0 && !reduced,
+        speed = (glint ? 11 : 5) * (0.5 + Math.random());
+      this.particles.set(
+        [
+          e.x,
+          e.y + 0.09,
+          e.z,
+          Math.sin(angle) * speed,
+          Math.random() * (glint ? 8 : 4) + 1,
+          Math.cos(angle) * speed,
+          glint ? 1 : 0.33,
+          glint ? 0.68 : 0.29,
+          glint ? 0.23 : 0.26,
+          0.26 + Math.random() * 0.46,
+        ],
+        k,
+      );
+    }
+  }
+
   drops(list = []) {
     this.dropList = list;
     if (!this.tags && list.length) {
@@ -296,6 +476,49 @@ export class World {
     );
   }
   newEffects() {
+    this.clouds = smokeField(this.scene);
+    this.orbit = new T.Matrix4();
+    this.itemPose = new T.Object3D();
+    this.itemTracks = new Map();
+    this.smokeState = [];
+    this.thrownState = [];
+    this.payloads = [true, false].map((smoke) => {
+      const geo = throwableGeometry(smoke);
+      delete geo.userData.equipmentShared;
+      const mesh = new T.InstancedMesh(
+        geo,
+        new T.MeshPhongMaterial({ vertexColors: true, shininess: 8 }),
+        24,
+      );
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      mesh.count = 0;
+      this.scene.add(mesh);
+      return mesh;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    const ctx = canvas.getContext('2d'),
+      glow = ctx.createRadialGradient(64, 64, 1, 64, 64, 64);
+    glow.addColorStop(0, '#ffffee');
+    glow.addColorStop(0.17, '#ffe394f0');
+    glow.addColorStop(0.53, '#ff7736a6');
+    glow.addColorStop(1, '#b7360000');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, 128, 128);
+    const material = new T.SpriteMaterial({
+      map: new T.CanvasTexture(canvas),
+      transparent: true,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    material.userData.disposableTexture = true;
+    this.fireball = new T.Sprite(material);
+    this.fireball.visible = false;
+    this.detonationAge = 1;
+    this.scene.add(this.fireball);
+
     // Static impact marks use a single bounded instanced draw per level.
     this.scar = 0;
     this.scars = new T.InstancedMesh(
@@ -334,10 +557,15 @@ export class World {
     this.scene.add(this.trails);
   }
   pop(id, reduced) {
-    this.kick = Math.min(0.094, this.kick + (id === 'ARK' ? 0.038 : id === 'TERN' ? 0.068 : 0.048));
+    this.kick = Math.min(
+      0.094,
+      this.kick + (id === 'ROOK' ? 0.058 : id === 'ARK' ? 0.038 : id === 'TERN' ? 0.068 : 0.048),
+    );
     this.flash = reduced ? 0 : 0.041;
   }
   applyEvent(e, me, reduced, feedback = true) {
+    if (e.type === 'blast') return this.detonate(e, reduced);
+    if (e.type === 'throw' && e.id === me) this.throwKind = e.kind;
     if (e.type === 'break' && !reduced) this.floor.userData.interior?.hit(e);
     if (e.type !== 'shot') return;
     if (e.id === me && feedback) this.pop(e.weapon, reduced);
@@ -484,7 +712,12 @@ export class World {
     this.death = damp(this.death, me.hp <= 0 ? 1 : 0, 7.5, dt);
     this.duck = damp(this.duck, me.crouch || me.slide > 0 ? 0.38 : 0, 17, dt);
     const gun = stats(WEAPONS[me.weapon], me.build);
-    this.aimBlend = damp(this.aimBlend, +(inp.aim && me.hp > 0 && !me.reloading), 16 * gun.ads, dt);
+    this.aimBlend = damp(
+      this.aimBlend,
+      +(inp.aim && me.hp > 0 && !me.reloading && !me.throwing && !me.melee && !me.swapping),
+      16 * gun.ads,
+      dt,
+    );
     let bob = reduced ? 0 : (bounce * movement + 0.002 * Math.sin(t * 2)) * (1 - this.aimBlend);
     const feet = me.y || 0;
     const canSmooth = me.grounded && me.id === this.lastView && Math.abs(this.lastY - feet) < 0.46;
@@ -508,7 +741,9 @@ export class World {
     let fov = damp(
       cam.fov,
       70 -
-        this.aimBlend * gun.zoom * (me.weapon === 'TERN' ? 39 : me.weapon === 'ARK' ? 16 : 23) +
+        this.aimBlend *
+          gun.zoom *
+          (me.weapon === 'TERN' ? 39 : me.weapon === 'ROOK' ? 11 : me.weapon === 'ARK' ? 16 : 23) +
         (me.sprint && !reduced ? 5 : 0),
       15,
       dt,
@@ -561,6 +796,11 @@ export class World {
       }
       this.tags.instanceMatrix.needsUpdate = true;
     }
+    if (!reduced) {
+      this.traffic?.(dt);
+      if (this.scene.userData.pineWind) this.scene.userData.pineWind.value += dt;
+    }
+    this.moveOrdnance(dt, t, reduced);
     this.stepEffects(dt);
     cam.updateMatrixWorld();
     this.poseVolume.setFromProjectionMatrix(
