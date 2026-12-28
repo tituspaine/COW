@@ -1,11 +1,13 @@
 import { matchClock } from './clock.mjs';
 import { cleanName, tidy } from './manners.mjs';
+import { createVeil } from './veil.mjs';
 import { createLounge, publicId } from './lounge-room.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import {
   VERSION,
   MAPS,
   WEAPONS,
+  matchMap,
   NET,
   TICK,
   ticks,
@@ -216,7 +218,8 @@ export class MatchRoom extends DurableObject {
         this.publicRoom ? 'rookie' : 'regular',
       );
       this.match.voiceScope = district ? 'squad' : this.publicRoom ? 'team' : 'room';
-      this.previous = null;
+      this.streams = [{}, {}];
+      this.veiledMatch = null;
     }
     const id = crypto.randomUUID(),
       pair = new WebSocketPair(),
@@ -938,37 +941,58 @@ export class MatchRoom extends DurableObject {
     }
     return json({ board, career, tag: id ? id.slice(0, 6).toUpperCase() : null });
   }
-  // One shared, lossless player delta for all negotiated clients. Ordered
-  // WebSockets provide the baseline. A skipped frame, roster change or
-  // reconnect forces a complete snapshot before the next incremental one.
+  // One shared, lossless delta per team. Each stream carries only what that
+  // team could see or hear. Ordered WebSockets provide the baseline. A skipped
+  // frame, roster change, side change or reconnect forces a complete snapshot.
   broadcast(state) {
-    const previous = this.previous;
+    if (this.veiledMatch !== this.match) {
+      this.veiledMatch = this.match;
+      this.veil = createVeil();
+      this.streams = [{}, {}];
+    }
+    const watching = [[], []];
+    for (const peer of this.connections.values())
+      if (peer.joined) watching[this.match.players.get(peer.id)?.team ? 1 : 0].push(peer);
+    const map = matchMap(this.match.mapName, this.match.zone),
+      seconds = state.tick * TICK;
+    for (const team of [0, 1]) {
+      if (!watching[team].length) {
+        this.streams[team].previous = null;
+        continue;
+      }
+      // Sight lines are checked ten times a second, on alternating frames.
+      const check = Math.round(state.tick / ticks(NET)) % 3 === team;
+      this.stream(this.streams[team], team, watching[team], this.veil.view(state, team, seconds, map, check));
+    }
+  }
+  stream(line, team, peers, state) {
+    const previous = line.previous;
     const players = state.players;
     const changed =
       !previous ||
       state.round !== previous.round ||
       players.length !== previous.players.length ||
       players.some((p, i) => p.id !== previous.players[i].id);
-    if (changed) this.columns = Object.keys(players[0] || {});
-    const columns = this.columns;
+    if (changed) line.columns = Object.keys(players[0] || {});
+    const columns = line.columns;
     // Match-wide values change far less often than players. Send only new ones.
     const shared = {},
       changes = {};
     for (const key in state) {
       if (key === 'players' || key === 'type' || key === 'tick') continue;
       shared[key] = JSON.stringify(state[key]);
-      if (key === 'events' ? state.events.length : shared[key] !== this.shared?.[key]) changes[key] = state[key];
+      if (key === 'events' ? state.events.length : shared[key] !== line.shared?.[key]) changes[key] = state[key];
     }
-    this.shared = shared;
+    line.shared = shared;
     let full, packed, legacy;
-    for (const peer of this.connections.values()) {
-      if (!peer.joined || peer.server.bufferedAmount > 65536) continue;
+    for (const peer of peers) {
+      if (peer.server.bufferedAmount > 65536) continue;
       if (!peer.packed) {
         legacy ??= JSON.stringify(state);
         this.send(peer, legacy);
         continue;
       }
-      if (changed || state.tick % ticks(6) === 0 || columns.length > 64 || peer.base !== previous.tick) {
+      if (changed || state.tick % ticks(6) === 0 || columns.length > 64 || peer.base !== previous.tick || peer.line !== team) {
         full ??= JSON.stringify({ ...state, columns });
         this.send(peer, full);
       } else {
@@ -991,8 +1015,9 @@ export class MatchRoom extends DurableObject {
         this.send(peer, packed);
       }
       peer.base = state.tick;
+      peer.line = team;
     }
-    this.previous = state;
+    line.previous = state;
   }
   step() {
     if (!this.match) return;

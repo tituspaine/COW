@@ -44,10 +44,12 @@ export function createTimeline() {
       to = frames[i + 1];
     const out = [];
     for (const latest of last.players.values()) {
+      // The server withholds opponents nobody on this side can see.
+      if (latest.hidden) continue;
       const a = from.players.get(latest.id),
         b = to?.players.get(latest.id);
-      if (!a) {
-        out.push(b || latest);
+      if (!a || a.hidden || b?.hidden) {
+        out.push(b && !b.hidden ? b : latest);
         continue;
       }
       if (!b) {

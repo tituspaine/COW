@@ -35,3 +35,12 @@ must stay free: CC0 or self-made assets, and no paid services.
 - `src/surface.mjs` holds relief, wear and sky reflection for the static world.
 - `src/finish.mjs` is the final picture pass. Low quality skips it.
 - Tests use `test/steps.mjs`, which counts in twentieths of a second.
+
+## Added in 0.9 and 0.10
+- `src/lounge-room.mjs` (server) and `src/lounge.mjs` (client): lobby chat, friends, private messages, invites. Relayed only. Never store messages.
+- `src/manners.mjs`: one text filter for names and every public channel.
+- `src/veil.mjs`: per-team visibility. Any new per-player snapshot field is withheld from opponents unless listed in `PUBLIC`.
+- `src/operator.mjs` + `tools/soldier`: the baked soldier. Do not hand-edit `public/soldier.bin`.
+- `src/effects.mjs`: every explosion, fire, smoke, spark and mark.
+- Film movement with `node tools/shots.mjs <folder> walk sprint slide crouch jump reload death`.
+- After a deploy, open `/network-check` on the live site.
