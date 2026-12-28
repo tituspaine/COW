@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { skies } from './surface.mjs';
 
 // Capture only immutable geometry, once per map load. A shadow sampler
 // filters four hardware depth comparisons at the cost of one texture lookup.
@@ -29,6 +30,7 @@ export function bakeSun(renderer, scene, floor, map) {
       !(
         (m.uniforms.voltage && m.uniforms.aidReady) ||
         m.fragmentShader.includes('fog(c,wp)') ||
+        m.fragmentShader.includes('fog(respond(') ||
         m.userData.street
       )
     )
@@ -55,7 +57,14 @@ export function bakeSun(renderer, scene, floor, map) {
   }
   const moving = makeShadows();
   moving.render(renderer, null, null, false);
-  target.lightRig = { depth, sunMatrix, moving };
+  const [shift, lift, flip] = skies[map];
+  target.lightRig = {
+    depth,
+    sunMatrix,
+    moving,
+    sky: floor.material.uniforms.skyMap.value,
+    skyShift: new T.Vector3(+shift, +lift, +flip),
+  };
   target.addEventListener('dispose', moving.dispose);
   for (const m of receivers) {
     const indoor = !!m.uniforms.voltage;
@@ -96,6 +105,11 @@ export function bakeSun(renderer, scene, floor, map) {
         }
       `,
       );
+    } else if (m.fragmentShader.includes('fog(respond(')) {
+      m.fragmentShader = m.fragmentShader
+        .replace('fog(respond(', 'float lightHere=sunlight(wp);gl_FragColor=vec4(fog(mix(vec3(.72,.79,.86),vec3(1.),lightHere)*respond(')
+        .replace('gl_FragColor=vec4(float lightHere', 'float lightHere')
+        .replace(/,1\.\),wp\),1\.\);/, ',lightHere),wp),1.);');
     } else {
       m.fragmentShader = m.fragmentShader.replace(
         'fog(c,wp)',
@@ -122,13 +136,18 @@ export function receiveSun(material, rig) {
   if (!material?.isMeshPhongMaterial) return;
   let fields = surfaces.get(material);
   if (!fields) {
-    fields = { lightField: { value: rig.depth }, lightProjection: { value: rig.sunMatrix } };
+    fields = {
+      lightField: { value: rig.depth },
+      lightProjection: { value: rig.sunMatrix },
+      skyMap: { value: rig.sky },
+      skyShift: { value: rig.skyShift },
+    };
     surfaces.set(material, fields);
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, fields);
       shader.vertexShader =
-        'varying vec3 clothPosition;\n' +
-        shader.vertexShader.replace(
+        'varying vec3 clothPosition,restPosition;\n' +
+        shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nrestPosition=position;').replace(
           '#include <project_vertex>',
           `
         #include <project_vertex>
@@ -137,8 +156,43 @@ export function receiveSun(material, rig) {
         );
       shader.fragmentShader =
         sunCode +
-        '\nvarying vec3 clothPosition;\n' +
-        shader.fragmentShader.replace(
+        `
+        varying vec3 clothPosition,restPosition;
+        uniform sampler2D skyMap;uniform vec3 skyShift;
+        float cell(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+        float mass(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+          return mix(mix(mix(cell(i),cell(i+vec3(1.,0.,0.)),f.x),mix(cell(i+vec3(0.,1.,0.)),cell(i+vec3(1.,1.,0.)),f.x),f.y),
+            mix(mix(cell(i+vec3(0.,0.,1.)),cell(i+vec3(1.,0.,1.)),f.x),mix(cell(i+vec3(0.,1.,1.)),cell(i+vec3(1.)),f.x),f.y),f.z);}
+        // Folds gather across a limb, so they are stretched around it.
+        float folds(vec3 p){
+          vec3 q=p*vec3(9.,21.,9.);q+=1.7*mass(p*7.);
+          float a=1.-abs(2.*mass(q)-1.),b=1.-abs(2.*mass(q*2.1+7.3)-1.);
+          return a*a*.72+b*b*.28;
+        }
+        vec3 skyLight(vec3 d){
+          vec2 uv=vec2(atan(d.z,-d.x)*.15915494,.5+asin(clamp(d.y,-1.,1.))*.31830989);
+          uv.x=skyShift.z>.5?skyShift.x-uv.x:uv.x+skyShift.x;uv.y-=skyShift.y;
+          vec3 c=textureLod(skyMap,fract(uv),7.).rgb;
+          return mix(vec3(.05,.052,.056),c*c,smoothstep(-.5,.45,d.y));
+        }
+        ` +
+        shader.fragmentShader
+        .replace('#include <normal_fragment_maps>', `
+        #include <normal_fragment_maps>
+        float cloth=step(vMapUv.x,.5)*step(vMapUv.y,.49),farther=length(vViewPosition);
+        float crease=.55;
+        if(farther<16.){
+          float fadeIn=1.-smoothstep(9.,16.,farther);
+          crease=folds(restPosition);
+          float lift=crease*.0085*cloth+dot(diffuseColor.rgb,vec3(.33))*.0022;
+          vec3 px=dFdx(vViewPosition),py=dFdy(vViewPosition);
+          vec3 rx=cross(py,normal),ry=cross(normal,px);
+          float det=dot(px,rx);
+          vec3 slope=sign(det)*(dFdx(lift)*rx+dFdy(lift)*ry);
+          normal=normalize(mix(normal,normalize(abs(det)*normal+slope),fadeIn));
+          diffuseColor.rgb*=mix(1.,.74+.5*crease,cloth*fadeIn);
+        }`)
+        .replace(
           '#include <aomap_fragment>',
           `
         #include <aomap_fragment>
@@ -146,6 +200,12 @@ export function receiveSun(material, rig) {
         reflectedLight.directDiffuse*=mix(vec3(.16,.22,.32),vec3(1.),daylight);
         reflectedLight.directSpecular*=mix(.125,1.,daylight);
         reflectedLight.indirectDiffuse*=mix(vec3(.75,.844,.935),vec3(1.),daylight);
+        vec3 worldNormal=inverseTransformDirection(normal,viewMatrix);
+        reflectedLight.indirectDiffuse*=.62;
+        reflectedLight.indirectDiffuse+=diffuseColor.rgb*skyLight(worldNormal)*.62;
+        // Wet cloth and plates catch the sky at a grazing angle.
+        float graze=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),4.);
+        reflectedLight.indirectSpecular+=skyLight(reflect(-inverseTransformDirection(normalize(vViewPosition),viewMatrix),worldNormal))*graze*.3;
       `,
         );
     };
@@ -153,6 +213,8 @@ export function receiveSun(material, rig) {
   } else if (fields.lightField.value !== rig.depth) {
     fields.lightField.value = rig.depth;
     fields.lightProjection.value = rig.sunMatrix;
+    fields.skyMap.value = rig.sky;
+    fields.skyShift.value = rig.skyShift;
   }
 }
 
@@ -179,6 +241,9 @@ export function shadeWeapon(root, camera, rig) {
         );
       m.needsUpdate = true;
     }
+    u.skyMap.value = rig.sky;
+    u.skyShift.value.copy(rig.skyShift);
+    u.toWorld.value = camera.matrixWorld;
     u.lightField.value = rig.depth;
     u.lightProjection.value = rig.sunMatrix;
     u.viewToWorld.value = camera.matrixWorld;

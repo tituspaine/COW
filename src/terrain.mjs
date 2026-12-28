@@ -1,3 +1,5 @@
+import { foliage } from './foliage.mjs';
+import { wear, relief, skies, skyLookup } from './surface.mjs';
 import { landmarks, serviceTracks } from './landmarks.mjs';
 import { horizon } from './horizon.mjs';
 import { dressStreet } from './street.mjs';
@@ -226,6 +228,7 @@ function ground(scene, snow, map, sky, hue) {
       grain: { value: photo(snow ? 'snow_02' : 'concrete_wall_007') },
       lightmap: { value: paintMap(map.blocks, snow, map === MAPS.crossing) },
       hazeColor: hue,
+      skyMap: { value: sky },
       env: { value: sky },
       mirror: { value: null },
       proj: { value: new T.Matrix4() },
@@ -234,6 +237,8 @@ function ground(scene, snow, map, sky, hue) {
     vertexShader: `varying vec3 wp;void main(){wp=position;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`,
     fragmentShader: `uniform sampler2D pavement,rubble,road,lightmap,grain,env,mirror;uniform vec3 hazeColor;uniform float mirrorPower;uniform mat4 proj;varying vec3 wp;
  ${haze}
+ ${skyLookup(...skies[snow ? 'meridian' : map === MAPS.crossing ? 'crossing' : 'harbor'])}
+ ${relief}
  void main(){
  vec2 uv=wp.xz;
  vec3 sh=texture2D(lightmap,uv/${map === MAPS.crossing ? '176.' : '90.'}+.5).rgb;
@@ -250,6 +255,7 @@ function ground(scene, snow, map, sky, hue) {
  `
      : ''
  }
+ float grainy=dot(c,vec3(.34))+dust.r*.4;
  vec3 ray=normalize(wp-cameraPosition);
  ${
    snow
@@ -298,7 +304,7 @@ function ground(scene, snow, map, sky, hue) {
  `
      : ''
  }
- gl_FragColor=vec4(fog(c,wp),1.);
+ gl_FragColor=vec4(fog(respond(c,wp,grainy,${snow ? '.05' : '.022'},${snow ? '.05' : '.12'},1.),wp),1.);
  }`,
   });
   let geo;
@@ -329,7 +335,8 @@ export function terrain(scene, name) {
   const map = MAPS[name],
     snow = map.theme === 'snow',
     rn = rnd(snow ? 987 : 19);
-  const quay = name === 'crossing';
+  const quay = name === 'crossing',
+    beds = [];
   const sky = photo(quay ? 'crossing-sky' : snow ? 'alpine-sky' : 'harbor-sky'),
     hue = {
       value: new T.Vector3(...(quay ? [0.415, 0.501, 0.55] : snow ? [0.75, 0.81, 0.87] : [0.62, 0.69, 0.74])),
@@ -493,6 +500,7 @@ export function terrain(scene, name) {
       floor,
       photo,
       batches,
+      beds,
     });
   } else {
     for (let i = 0; i < map.blocks.length; i++) {
@@ -733,6 +741,7 @@ export function terrain(scene, name) {
     geo.computeBoundingSphere();
     const glass = tex === 'glass';
     const painted = !tex && quay;
+    const steelish = tex === 'rusty_painted_metal' || tex === 'painted_metal_shutter';
     const mat = new T.ShaderMaterial({
       uniforms: {
         albedo: {
@@ -747,11 +756,16 @@ export function terrain(scene, name) {
                   : null,
         },
         hazeColor: hue,
+        skyMap: { value: sky },
+        detailMap: { value: photo('concrete_wall_007') },
       },
       vertexShader: vertex,
       fragmentShader: `varying vec3 vTint;varying vec2 vUv;varying vec3 wp;uniform sampler2D albedo;uniform vec3 hazeColor;
    ${haze}
-   void main(){vec3 c=vTint;
+   ${skyLookup(...skies[name])}
+   ${relief}
+   ${wear}
+   void main(){vec3 c=vTint;float grainy=.5;
     ${
       glass
         ? `
@@ -766,16 +780,20 @@ export function terrain(scene, name) {
           ? `
      vec2 weatherUV=(wp.xz+vec2(.83,1.12)*wp.y)*vec2(.42,.16);
      float patina=texture2D(albedo,weatherUV).r;
+     grainy=patina;
      c*=.49+.85*patina;
      c*=.7+.3*smoothstep(.03,1.15,wp.y);
      `
           : tex
             ? tex === 'rusty_painted_metal'
-              ? 'vec3 paint=texture2D(albedo,vUv).rgb;c*=.16+paint.r*.64+paint.g*.35;'
-              : 'c*=texture2D(albedo,vUv).rgb;'
+              ? 'vec3 paint=texture2D(albedo,vUv).rgb;grainy=paint.g;c*=.16+paint.r*.64+paint.g*.35;'
+              : 'vec3 photo=texture2D(albedo,vUv).rgb;grainy=dot(photo,vec3(.3,.5,.2));c*=photo;'
             : ''
     }
-    gl_FragColor=vec4(fog(c,wp),1.);
+    ${glass || tex === 'sign' ? '' : `weather(c,grainy,wp,${steelish || painted ? '1.' : '.45'},${steelish ? '0.' : painted ? '.35' : '1.'});`}
+    gl_FragColor=vec4(fog(respond(c,wp,grainy,${
+      glass || tex === 'sign' ? '0.' : steelish ? '.012' : painted ? '.012' : '.03'
+    },${glass ? '.95' : tex === 'rusty_painted_metal' ? '.42' : tex === 'painted_metal_shutter' ? '.34' : painted ? '.2' : '.06'},1.),wp),1.);
    }`,
     });
     const obj = new T.Mesh(geo, mat);
@@ -794,6 +812,7 @@ export function terrain(scene, name) {
     });
     scene.add(new T.Points(geo, mat));
   }
+  foliage(scene, beds, hue, rnd(4471));
   dressStreet(scene, map, quay, photo, hue);
   horizon(scene, name);
   return floor;

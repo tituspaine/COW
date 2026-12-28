@@ -44,7 +44,7 @@ export function terminals() {
 }
 
 // All these architectural elements share the terrain draw batches.
-export function buildQuay({ scene, map, rn, box, wall, face, beam, lights, floor, photo, batches }) {
+export function buildQuay({ scene, map, rn, box, wall, face, beam, lights, floor, photo, batches, beds }) {
   const trim = 0x526060,
     iron = 0x28393d,
     warm = 0xf9b968,
@@ -245,16 +245,7 @@ export function buildQuay({ scene, map, rn, box, wall, face, beam, lights, floor
       box(x, 0, z, w, h, d, 0xd3c7b8, slab, 2.8, 1.43);
       box(x, h - 0.15, z, w + 0.09, 0.13, d + 0.09, 0x978f7d);
       box(x, h - 0.01, z, w - 0.19, 0.02, d - 0.19, 0x3f3e30);
-      for (let j = 0; j < 38; j++) {
-        const u = x + (rn() - 0.5) * (w - 0.4),
-          v = z + (rn() - 0.5) * (d - 0.36);
-        beam(
-          [u, h, v],
-          [u + 0.23 * rn() - 0.12, h + 0.1 + rn() * 0.21, v + 0.23 * rn() - 0.12],
-          0.056,
-          rn() < 0.55 ? 0x526440 : 0x74814e,
-        );
-      }
+      beds.push({ x, y: h, z, w, d });
     } else {
       box(x, 0, z, w, h, d, 0x86948d, metal, 2, 2.1);
       sides(x, z, w, d, (p, f, label, len) => {

@@ -267,6 +267,10 @@ function surface() {
         blackout: { value: 0 },
         dusk: { value: 0 },
         heading: { value: new T.Vector3() },
+        skyMap: { value: null },
+        skyShift: { value: new T.Vector3() },
+        toWorld: { value: new T.Matrix4() },
+        openSky: { value: 1 },
       },
       vertexShader: `
   attribute vec3 color;
@@ -281,10 +285,17 @@ function surface() {
     gl_Position=projectionMatrix*p;
   }`,
       fragmentShader: `
-  uniform sampler2D grit; uniform float glow,dusk,blackout;uniform vec3 heading;
+  uniform sampler2D grit; uniform float glow,dusk,blackout,openSky;uniform vec3 heading,skyShift;uniform sampler2D skyMap;uniform mat4 toWorld;
   varying vec3 albedo,N,V;
   varying vec2 uv0;
   varying float gloss;
+  // The photographed sky, blurred by roughness, over dark ground.
+  vec3 around(vec3 d,float blur){
+    vec2 uv=vec2(atan(d.z,-d.x)*.15915494,.5+asin(clamp(d.y,-1.,1.))*.31830989);
+    uv.x=skyShift.z>.5?skyShift.x-uv.x:uv.x+skyShift.x;uv.y-=skyShift.y;
+    vec3 c=textureLod(skyMap,fract(uv),blur).rgb;
+    return mix(vec3(.028,.03,.033),c*c*mix(.16,1.25,openSky),smoothstep(-.2,.16,d.y));
+  }
   void main(){
     vec4 g=texture2D(grit,uv0);
     vec4 d=texture2D(grit,uv0*.225);
@@ -299,10 +310,6 @@ function surface() {
     vec3 key=normalize(heading);
     float diffuse=.28+.65*max(n.y,0.)+.6*max(dot(n,key),0.);
     diffuse*=mix(.79,1.14,d.a);
-    float rim=pow(1.-clamp(dot(n,v),0.,1.),4.);
-    float streak=smoothstep(.82,1.,dot(r,key));
-    float band=smoothstep(.78,.99,dot(r,normalize(vec3(.78,.34,.2))));
-    float sky=smoothstep(.03,.45,r.y);
     vec3 base=albedo;
     if(gloss< -3.5){
       vec2 weave=floor(uv0*260.);
@@ -321,8 +328,22 @@ function surface() {
       base*=mix(1.,.5,smoothstep(.68,.705,cloud));
     }
     vec3 result=base*(diffuse+grain)*vec3(.98,1.,1.02);
-    result+=vec3(.75,.875,1.)*((.009+.045*metal)*sky+rim*(.04+metal*.15)+(.012+metal*.17)*band);
-    result+=vec3(1.,.86,.63)*((.02+metal*.31)*streak+wear*.28);
+    float coat=smoothstep(.1,.45,metal);
+    float rough=clamp(.74-.44*metal+(g.r-.5)*.16+(d.a-.5)*.22-wear*.5,.2,.95);
+    vec3 wr=normalize(mat3(toWorld)*r);
+    float facing=clamp(dot(n,v),0.,1.);
+    vec3 f0=mix(vec3(.036),mix(vec3(.16),base*1.6+.05,.45),coat);
+    vec3 fr=f0+(max(vec3(1.-rough),f0)-f0)*pow(1.-facing,5.);
+    // Seams and undersides see less sky than open faces.
+    float cavity=mix(.55,1.,clamp(n.y*.5+.62,0.,1.));
+    vec3 env=around(wr,mix(1.6,7.,rough));
+    result+=env*fr*cavity*(1.-fabric*.72);
+    vec3 h=normalize(key+v);float nh=max(dot(n,h),0.),a2=rough*rough*rough*rough;
+    float q=nh*nh*(a2-1.)+1.;
+    float ggx=a2/(3.1416*q*q+1e-4);
+    result+=vec3(1.,.87,.68)*min(ggx,9.)*fr*max(dot(n,key),0.)*.62*(1.-fabric*.8);
+    // Bare metal shows where the coating has rubbed off.
+    result=mix(result,env*vec3(.62,.61,.6)+result*.35,clamp(wear*1.15,0.,.6)*coat);
     result*=mix(vec3(1.),vec3(.66,.78,.87),dusk);
     result*=mix(vec3(1.),vec3(.13,.22,.35),blackout);
     result+=vec3(1.,.47,.12)*glow*(.045+.36*max(0.,-n.z)+.04*metal);
@@ -1330,6 +1351,7 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
     0.75,
     -0.58 * sin(i.yaw) - 0.42 * cos(i.yaw),
   );
+  uniforms.openSky.value = damper(uniforms.openSky.value, this.indoors ? 0 : 1, 6, dt);
   uniforms.dusk.value = this.mapName === 'crossing' ? 1 : 0;
   uniforms.blackout.value = damper(uniforms.blackout.value, this.inBlackout?.(me) ? 1 : 0, 13, dt);
   uniforms.glow.value = spark ? clamp(this.flash * 15, 0, build[3] === '2' ? 0.12 : 0.59) : 0;
@@ -2608,6 +2630,15 @@ export function installEquipment(World) {
 
 // The inspection scene uses the same receiver builder, material and decals as the
 // view model. It has no game dependency and keeps a single small drawing buffer.
+const studioView = new T.Matrix4().makeRotationY(2.4);
+let studio = null;
+function studioSky() {
+  if (!studio) {
+    studio = new T.TextureLoader().load('/crossing-sky.webp');
+    studio.wrapS = studio.wrapT = T.RepeatWrapping;
+  }
+  return studio;
+}
 export function createInspection(canvas) {
   const renderer = new T.WebGLRenderer({
     canvas,
@@ -2735,6 +2766,11 @@ export function createInspection(canvas) {
         u.dusk.value = 0;
         u.blackout.value = 0;
         u.glow.value = 0;
+        // The rack is lit by the same dusk as the city, without a camera to follow.
+        u.skyMap.value = studioSky();
+        u.skyShift.value.set(1.446, 0.004, 1);
+        u.toWorld.value = studioView;
+        u.openSky.value = 1;
         entrance = withMotion ? (active ? 0.25 : 1) : 0;
         swap = withMotion && active ? 1 : 0;
         active = true;

@@ -5,6 +5,7 @@ import { BUILDINGS, nearBuilding } from './interiors.mjs';
 import * as T from 'three';
 import { stats } from './armory.mjs';
 import { angle, clamp, MAPS, WEAPONS } from './sim.mjs';
+import { createFinish, WEAPON_DEPTH } from './finish.mjs';
 import { terrain, preload } from './terrain.mjs';
 import { installEquipment, throwableGeometry } from './equipment.mjs';
 const V = T.Vector3;
@@ -123,6 +124,7 @@ export class World {
     r.outputColorSpace = T.SRGBColorSpace;
     r.toneMapping = T.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.19;
+    this.finish = createFinish(r);
     this.camera = new T.PerspectiveCamera(70, innerWidth / innerHeight, 0.055, 178);
     this.camera.rotation.order = 'YXZ';
     this.weaponScene = new T.Scene();
@@ -683,6 +685,7 @@ export class World {
     r.updateMatrixWorld();
     u.proj.value.multiplyMatrices(r.projectionMatrix, r.matrixWorldInverse);
     this.floor.visible = false;
+    this.scene.userData.plants?.(c.position, true);
     this.renderer.setRenderTarget(this.rt);
     this.renderer.render(this.scene, r);
     this.renderer.setRenderTarget(null);
@@ -798,6 +801,7 @@ export class World {
     }
     if (!reduced) {
       this.traffic?.(dt);
+      if (this.scene.userData.leafWind) this.scene.userData.leafWind.value += dt;
       if (this.scene.userData.pineWind) this.scene.userData.pineWind.value += dt;
     }
     this.moveOrdnance(dt, t, reduced);
@@ -859,12 +863,22 @@ export class World {
     shadeWeapon(this.weaponRig, cam, this.sunTarget.lightRig);
     this.sunTarget.lightRig.moving.render(renderer, cam, this.actors, castNearby);
     this.reflection();
+    this.scene.userData.plants?.(cam.position, false);
+    // Low quality draws straight to the screen. Everything else is finished.
+    const finished = this.quality !== 'low';
+    if (finished) this.finish.begin();
     renderer.render(this.scene, cam);
     if (me.hp > 0) {
+      // The weapon owns the nearest slice of depth, so it never sinks into a
+      // wall and the world behind it keeps its depth for contact shading.
+      const gl = renderer.getContext();
       renderer.autoClear = false;
-      renderer.clearDepth();
+      gl.depthRange(0, WEAPON_DEPTH);
       renderer.render(this.weaponScene, this.weaponCamera);
+      gl.depthRange(0, 1);
     }
+    if (finished) this.finish.end(cam, t, this.quality === 'high' || this.scale >= 1.15, reduced);
+    renderer.setRenderTarget(null);
   }
   project(x, y, z) {
     const v = this.projected.set(x, y, z).project(this.camera);
