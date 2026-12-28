@@ -2083,3 +2083,48 @@ p {
     margin-top: 8px;
   }
 }
+
+#objective::after {
+  content: '';
+  position: absolute;
+  inset: auto auto -2px 0;
+  width: var(--action, 0%);
+  height: 3px;
+  background: currentColor;
+}
+#tags .site,
+#tags .armedSite {
+  padding: 2px 5px;
+  background: #0b1825b8;
+  border-bottom: 2px solid currentColor;
+  font-size: 13px;
+}
+#tags .armedSite,
+#timer.armed {
+  color: #ff986a;
+}
+#hud.legPause :is(#touch, #watch, #cross, #confirm, #firstMove) {
+  display: none;
+}
+#hud.legPause #notice {
+  top: 45%;
+  font-size: clamp(17px, 4.3vh, 26px);
+  padding: 10px 18px;
+  background: #071420b8;
+  border-top: 2px solid #ffc275;
+}
+
+.audioTest {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0.4rem 0 1rem;
+}
+.audioTest button {
+  flex: none;
+}
+#soundResult {
+  font-size: 13px;
+  line-height: 1.25;
+  color: #bccbcc;
+}

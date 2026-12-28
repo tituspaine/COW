@@ -1,3 +1,4 @@
+import { bakeSun } from './sun.mjs';
 import { waterfront } from './waterfront.mjs';
 import { BUILDINGS, nearBuilding } from './interiors.mjs';
 import * as T from 'three';
@@ -112,6 +113,7 @@ export class World {
       this.tracers.fill(0);
       return;
     }
+    this.sunTarget?.dispose();
     release(this.scene);
     this.actors.clear();
     this.zone = null;
@@ -130,6 +132,7 @@ export class World {
     this.floor = terrain(scene, name);
     this.harbor = name === 'crossing' ? waterfront(scene) : null;
     this.floor.material.uniforms.mirror.value = this.rt.texture;
+    this.sunTarget = bakeSun(this.renderer, scene, this.floor, name);
     this.newEffects();
     this.weatherGeo = new T.BufferGeometry();
     let pts = new Float32Array(380 * 6);
@@ -203,6 +206,25 @@ export class World {
       release(this.zone);
       this.zone = null;
     }
+    if (rule === 'sabotage') {
+      this.zone = new T.Group();
+      for (let i = 0; i < 2; i++) {
+        const site = new T.Mesh(
+          new T.RingGeometry(0.955, 1, 64),
+          new T.MeshBasicMaterial({
+            transparent: true,
+            opacity: 0.77,
+            side: T.DoubleSide,
+            depthWrite: false,
+            color: 0xffce62,
+          }),
+        );
+        site.rotation.x = -Math.PI / 2;
+        site.visible = false;
+        this.zone.add(site);
+      }
+      this.scene.add(this.zone);
+    }
     if (rule === 'control' || rule === 'crossing' || rule === 'district' || rule === 'patrol') {
       this.zone = new T.Mesh(
         new T.RingGeometry(5.31, 5.5, 80),
@@ -237,22 +259,31 @@ export class World {
     }
   }
   zoneState(zone) {
-    if (this.zone && zone) this.zone.position.set(zone.x || 0, 0.039, zone.z || 0);
-    if (this.zone && zone && this.mapName === 'crossing') {
-      if (this.previousStage > zone.phase) {
-        this.scar = this.scars.count = 0;
-      }
-      this.previousStage = zone.phase;
+    if (!zone) return;
+    if (zone.shutters && this.mapName === 'crossing') {
+      if (this.previousStage > (zone.phase ?? zone.leg)) this.scar = this.scars.count = 0;
+      this.previousStage = zone.phase ?? zone.leg;
       this.powerOff = zone.powerOff || 0;
       this.floor.userData.crossing.sync(zone, this.rule === 'district');
-      this.floor.userData.interior.sync(zone.broken, zone.powerOff);
-      this.zone.position.set(zone.x, 0.039, zone.z);
-      this.zone.scale.setScalar(zone.radius / 5.5);
+      this.floor.userData.interior.sync(zone.broken, zone.powerOff, zone.aidMask);
     }
-    if (this.zone && zone)
-      this.zone.material.color.setHex(
-        zone.contested ? 0xf3cc63 : zone.owner === 0 ? 0x54c3ff : zone.owner === 1 ? 0xff7245 : 0xf3cc63,
-      );
+    if (!this.zone) return;
+    if (this.rule === 'sabotage') {
+      this.zone.children.forEach((ring, i) => {
+        const site = zone.sites?.[i];
+        ring.visible = !!site && (zone.planted < 0 || zone.planted === i);
+        if (!ring.visible) return;
+        ring.position.set(site.x, 0.04, site.z);
+        ring.scale.setScalar(site.radius);
+        ring.material.color.setHex(zone.planted === i ? 0xff5733 : zone.site === i ? 0x87e7cf : 0xffce62);
+      });
+      return;
+    }
+    this.zone.position.set(zone.x || 0, 0.039, zone.z || 0);
+    if (zone.radius) this.zone.scale.setScalar(zone.radius / 5.5);
+    this.zone.material.color.setHex(
+      zone.contested ? 0xf3cc63 : zone.owner === 0 ? 0x54c3ff : zone.owner === 1 ? 0xff7245 : 0xf3cc63,
+    );
   }
   newEffects() {
     // Static impact marks use a single bounded instanced draw per level.

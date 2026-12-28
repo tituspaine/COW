@@ -1,3 +1,5 @@
+import { horizon } from './horizon.mjs';
+import { dressStreet } from './street.mjs';
 import { BUILDINGS, CITY } from './interiors.mjs';
 // Static arena mesh compiler. Faces share baked directional lighting and a small
 // set of repeating photographic textures. The floor gets a separate light map.
@@ -18,12 +20,25 @@ function photo(name) {
 }
 export function preload(map) {
   for (const n of [
+    'concrete_road_barrier_02',
     'concrete_wall_007',
     'rusty_painted_metal',
     'concrete_slab_wall_02',
     'painted_metal_shutter',
     'plywood',
-    ...(map === 'crossing' ? ['quay', 'interior', 'market', 'fittings'] : []),
+    ...(map === 'crossing'
+      ? [
+          'quay',
+          'interior',
+          'market',
+          'fittings',
+          'rooms',
+          'metal_trash_can',
+          'trashbag',
+          'concrete_debris',
+          'cobblestone_pavement',
+        ]
+      : []),
     ...(map !== 'meridian' ? ['harbor-sky', 'asphalt_02'] : ['alpine-sky', 'snow_02', 'snow_04']),
   ])
     photo(n);
@@ -202,6 +217,9 @@ const haze = `vec3 fog(vec3 color, vec3 p){
 function ground(scene, snow, map, sky, hue) {
   let mat = new T.ShaderMaterial({
     uniforms: {
+      ...(map === MAPS.crossing
+        ? { pavement: { value: photo('cobblestone_pavement') }, rubble: { value: photo('concrete_debris') } }
+        : {}),
       road: { value: photo(snow ? 'snow_04' : 'asphalt_02') },
       grain: { value: photo(snow ? 'snow_02' : 'concrete_wall_007') },
       lightmap: { value: paintMap(map.blocks, snow, map === MAPS.crossing) },
@@ -212,13 +230,24 @@ function ground(scene, snow, map, sky, hue) {
       mirrorPower: { value: 0 },
     },
     vertexShader: `varying vec3 wp;void main(){wp=position;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}`,
-    fragmentShader: `uniform sampler2D road,lightmap,grain,env,mirror;uniform vec3 hazeColor;uniform float mirrorPower;uniform mat4 proj;varying vec3 wp;
+    fragmentShader: `uniform sampler2D pavement,rubble,road,lightmap,grain,env,mirror;uniform vec3 hazeColor;uniform float mirrorPower;uniform mat4 proj;varying vec3 wp;
  ${haze}
  void main(){
  vec2 uv=wp.xz;
  vec3 sh=texture2D(lightmap,uv/${map === MAPS.crossing ? '176.' : '90.'}+.5).rgb;
  vec3 dust=texture2D(grain,uv*.083).rgb;
  vec3 c=texture2D(road,uv*.135).rgb;
+ ${
+   map === MAPS.crossing
+     ? `
+ // Reclaimed paving in the old market, broken aggregate in freight alleys.
+ float market=(1.-smoothstep(4.4,6.,abs(abs(uv.y)-49.)+dust.r*1.9)) * smoothstep(-51.,-46.,uv.x);
+ float alley=smoothstep(45.,55.,-uv.x)*smoothstep(.39,.62,dust.r+.18*texture2D(grain,uv*.027).g);
+ c=mix(c,texture2D(pavement,uv*.285).rgb*vec3(.99,.914,.828),market*.93);
+ c=mix(c,texture2D(rubble,uv*.175).rgb*.89,alley*.87);
+ `
+     : ''
+ }
  vec3 ray=normalize(wp-cameraPosition);
  ${
    snow
@@ -470,6 +499,7 @@ export function terrain(scene, name) {
         container = kind === 'container',
         crate = kind === 'crate',
         low = kind === 'barrier';
+      if (low && Math.min(w, d) <= 1.4) continue;
       let col = [0xc55126, 0x24545e, 0x244c61, 0xb17647, 0x9b4333][i % 5];
       if (house) {
         box(x, 0, z, w, h, d, 0xf0f3f5, concrete, 5);
@@ -669,28 +699,6 @@ export function terrain(scene, name) {
           box(x, h + 9, z, 0.32, 0.41, 0.32, 0xff1d0b, '', 1, 2);
         }
       } else {
-        for (let i = -38; i < 44; i += 3) {
-          const x = i + rn() * 2,
-            z = s * (46 + rn() * 12),
-            h = 4 + rn() * 11;
-          for (let j = 0; j < 4; j++) {
-            const y = h * (0.08 + j * 0.19),
-              r = h * (0.25 - j * 0.038);
-            for (let a = 0; a < 4; a++) {
-              let u = a * Math.PI * 0.5 + 0.5;
-              let A = [x + Math.cos(u) * r, y, z + Math.sin(u) * r],
-                B = [x - Math.sin(u) * r, y, z + Math.cos(u) * r],
-                C = [x, y + h * 0.54, z];
-              face(
-                'snow_02',
-                j < 2 ? 0x425e57 : 0x92a09b,
-                [B, A, C, C],
-                [Math.cos(u), 0.4, Math.sin(u)],
-                [0, 0, 1, 0, 0.5, 1, 0.5, 1],
-              );
-            }
-          }
-        }
         let x = 26 * s,
           z = -47 * s;
         for (let k = 0; k < 9; k++) {
@@ -783,5 +791,7 @@ export function terrain(scene, name) {
     });
     scene.add(new T.Points(geo, mat));
   }
+  dressStreet(scene, map, quay, photo, hue);
+  horizon(scene, name);
   return floor;
 }

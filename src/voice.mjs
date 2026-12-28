@@ -229,6 +229,13 @@ export function createTransport({
 }
 
 function createVoice(button, status, send, relayOnly, pairTest) {
+  function routeMic(active) {
+    if (pairTest) return;
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = active ? 'play-and-record' : 'playback';
+    } catch {}
+  }
+
   let id,
     scope,
     squad,
@@ -325,6 +332,7 @@ function createVoice(button, status, send, relayOnly, pairTest) {
         track.onended = track.onmute = track.onunmute = null;
         track.stop();
       }
+      routeMic(false);
     }
     stream = null;
     radio?.close();
@@ -408,6 +416,7 @@ function createVoice(button, status, send, relayOnly, pairTest) {
       requesting = false;
       const track = media.getAudioTracks()[0];
       if (!track || track.readyState === 'ended') return stop('MIC UNAVAILABLE');
+      routeMic(true);
       track.onended = () => {
         if (gen === epoch) stop('MIC INTERRUPTED · TAP TO REJOIN');
       };

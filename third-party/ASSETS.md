@@ -1,6 +1,6 @@
 # Asset provenance
 
-The game uses original layouts, geometry, animation and simulation. Visual references to other games do not supply any assets.
+The game uses original layouts, animation and simulation, with some public-domain environment art. Visual references to other games do not supply any assets.
 
 ## Art and audio
 
@@ -27,3 +27,17 @@ The game uses original layouts, geometry, animation and simulation. Visual refer
 - [Rusty Painted Metal](https://polyhaven.com/a/rusty_painted_metal)
 - [Snow 02](https://polyhaven.com/a/snow_02)
 - [Snow 04](https://polyhaven.com/a/snow_04)
+
+## 0.6.0 street assets
+
+Poly Haven distributes these assets under [CC0](https://polyhaven.com/license). The three object meshes were reduced in Blender, quantized and packed into src/street-data.json in the order below. Diffuse maps were resized and encoded as WebP.
+
+- [Concrete Road Barrier 02](https://polyhaven.com/a/concrete_road_barrier_02) by Amal Kumar
+- [Trashbag](https://polyhaven.com/a/trashbag) by Benny Weimer
+- [Metal Trash Can](https://polyhaven.com/a/metal_trash_can) by GurJas Studios
+- [Concrete Debris](https://polyhaven.com/a/concrete_debris) by Amal Kumar
+- [Cobblestone Pavement](https://polyhaven.com/a/cobblestone_pavement) by Charlotte Baglioni
+
+## Original material for 0.6.0
+
+The field.webp and rooms.webp atlases were made with OpenAI ImageGen for the fictional operators, fabrics and store fixtures. The crosswind.mp3 lobby theme, tide.mp3 harbour ambience and reports.mp3 weapon sounds were made with OpenAI Sound for this project.

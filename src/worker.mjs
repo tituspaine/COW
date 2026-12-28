@@ -66,8 +66,17 @@ export default {
         rule = u.searchParams.get('rule') || 'engagement';
       const compatible =
         map === 'crossing'
-          ? ['crossing', 'district'].includes(rule)
-          : ['engagement', 'control', 'confirmed', 'arsenal', 'precision', 'patrol'].includes(rule);
+          ? ['crossing', 'district', 'sabotage', 'frontline'].includes(rule)
+          : [
+              'engagement',
+              'control',
+              'confirmed',
+              'arsenal',
+              'precision',
+              'patrol',
+              'sabotage',
+              'frontline',
+            ].includes(rule);
       if (!/^[A-Z0-9]{4,10}$/.test(room) || !validKey(MAPS, map) || !compatible)
         return json({ error: 'Invalid room' }, 400);
       if (env.JOIN_LIMIT) {
@@ -160,13 +169,14 @@ export class MatchRoom extends DurableObject {
     // Leave a few unauthenticated slots so a full room can still resume a seat.
     if (this.connections.size >= this.capacity + 4) return json({ error: 'Match busy' }, 503);
     if (!this.match) {
+      this.publicRoom = (url.searchParams.get('room') || 'PUBLIC') === 'PUBLIC';
       this.match = createMatch(
         url.searchParams.get('map') || 'harbor',
         'team',
         district ? 11 : 5,
         url.searchParams.get('rule') || 'engagement',
+        this.publicRoom ? 'rookie' : 'regular',
       );
-      this.publicRoom = (url.searchParams.get('room') || 'PUBLIC') === 'PUBLIC';
       this.match.voiceScope = district ? 'squad' : this.publicRoom ? 'team' : 'room';
       this.previous = null;
     }
