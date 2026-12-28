@@ -2,6 +2,7 @@ import { matchClock } from './clock.mjs';
 import { cleanName, tidy } from './manners.mjs';
 import { createVeil } from './veil.mjs';
 import { createLounge, publicId } from './lounge-room.mjs';
+import { sharedChanges } from './shared-patch.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import {
   VERSION,
@@ -983,13 +984,7 @@ export class MatchRoom extends DurableObject {
     if (changed) line.columns = Object.keys(players[0] || {});
     const columns = line.columns;
     // Match-wide values change far less often than players. Send only new ones.
-    const shared = {},
-      changes = {};
-    for (const key in state) {
-      if (key === 'players' || key === 'type' || key === 'tick') continue;
-      shared[key] = JSON.stringify(state[key]);
-      if (key === 'events' ? state.events.length : shared[key] !== line.shared?.[key]) changes[key] = state[key];
-    }
+    const { shared, changes } = sharedChanges(state, line.shared);
     line.shared = shared;
     let full, packed, legacy;
     for (const peer of peers) {
