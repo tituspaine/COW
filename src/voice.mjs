@@ -1,3 +1,5 @@
+import { createRadio } from './radio.mjs';
+
 // One transport per mounted game. Tokens never leave this closure except to
 // rejoin the same room. Explicit leave always discards them.
 export function createTransport({
@@ -20,7 +22,8 @@ export function createTransport({
     lastPacket = 0,
     lastPing = 0;
   const send = (message) => {
-    if (!ready || ws?.readyState !== WebSocket.OPEN || ws.bufferedAmount > 65536) return false;
+    const limit = message.type === 'radio' ? 4096 : 65536;
+    if (!ready || ws?.readyState !== WebSocket.OPEN || ws.bufferedAmount > limit) return false;
     try {
       ws.send(JSON.stringify(message));
       return true;
@@ -108,7 +111,7 @@ export function createTransport({
         onState(m);
       } else if (m.type === 'probe') send({ type: 'probe', n: m.n });
       else if (m.type === 'pong') onPing(Math.max(0, Math.round(performance.now() - m.at)));
-      else if (m.type === 'ice' || m.type === 'signal' || m.type === 'voice-ended') voice.message(m);
+      else if (['ice', 'signal', 'voice-ended', 'radio'].includes(m.type)) voice.message(m);
     };
     socket.onclose = (e) => {
       if (socket !== ws) return;
@@ -155,6 +158,7 @@ function createVoice(button, status, send, relayOnly) {
     scope,
     roster = [],
     stream = null,
+    radio = null,
     requesting = false,
     servers = null,
     epoch = 0,
@@ -169,9 +173,11 @@ function createVoice(button, status, send, relayOnly) {
     if (!stream) return;
     const scopeName = scope === 'room' ? 'ROOM' : 'TEAM';
     let connected = 0,
+      viaMatch = 0,
       blocked = false;
     for (const p of peers.values()) {
       connected += Number(p.connected);
+      if (p.radioActive) viaMatch++;
       blocked ||= p.blocked;
     }
     if (blocked) return message('TAP PLAY AREA TO HEAR VOICE');
@@ -182,14 +188,20 @@ function createVoice(button, status, send, relayOnly) {
         : connected
           ? connected + ' CONNECTED'
           : 'LINKING';
-    message(scopeName + ' VOICE · ' + detail);
+    message(scopeName + ' VOICE · ' + detail + (viaMatch ? ' · RADIO' : ''));
   }
   function drop(pid) {
     const p = peers.get(pid);
     if (!p) return;
     peers.delete(pid);
+    radio?.drop(pid);
+    clearTimeout(p.backup);
     clearTimeout(p.timer);
-    p.pc.ontrack = p.pc.onicecandidate = p.pc.onconnectionstatechange = p.pc.oniceconnectionstatechange = null;
+    p.pc.ontrack =
+      p.pc.onicecandidate =
+      p.pc.onconnectionstatechange =
+      p.pc.oniceconnectionstatechange =
+        null;
     p.pc.close();
     p.audio.srcObject = null;
     p.audio.remove();
@@ -207,6 +219,8 @@ function createVoice(button, status, send, relayOnly) {
       }
     }
     stream = null;
+    radio?.close();
+    radio = null;
     servers = null;
     inbox.length = 0;
     for (const pid of peers.keys()) drop(pid);
@@ -222,6 +236,7 @@ function createVoice(button, status, send, relayOnly) {
     servers = list;
     const config = { iceServers: servers, iceTransportPolicy: relayOnly ? 'relay' : 'all' };
     for (const p of peers.values()) {
+      if (p.radioActive) continue;
       try {
         p.pc.setConfiguration(config);
       } catch {
@@ -253,6 +268,20 @@ function createVoice(button, status, send, relayOnly) {
     }
     requesting = true;
     const gen = ++epoch;
+    // Unlock playback in the mic gesture on iOS. No sound is captured for
+    // the backup until an eligible WebRTC connection actually stalls.
+    if (!relayOnly) {
+      try {
+        radio = createRadio((data) => {
+          if (gen !== epoch || !stream || document.hidden) return;
+          const to = [];
+          for (const p of peers.values()) {
+            if (p.radioActive && canHear(p.pid)) to.push(p.pid);
+          }
+          if (to.length) send({ type: 'radio', to, data });
+        });
+      } catch {}
+    }
     button.textContent = 'CANCEL';
     message('ALLOW MICROPHONE');
     try {
@@ -272,7 +301,7 @@ function createVoice(button, status, send, relayOnly) {
       track.onended = () => {
         if (gen === epoch) stop('MIC INTERRUPTED · TAP TO REJOIN');
       };
-      if (!send({ type: 'voice', enabled: true })) return stop('RECONNECT TO USE MIC');
+      if (!send({ type: 'voice', enabled: true, radio: !!radio })) return stop('RECONNECT TO USE MIC');
       button.textContent = 'MIC ON';
       button.classList.add('on');
       button.setAttribute('aria-pressed', 'true');
@@ -309,16 +338,48 @@ function createVoice(button, status, send, relayOnly) {
     if (current(p)) send({ type: 'signal', to: p.pid, payload: { ...payload, sid: p.sid } });
   }
   function scheduleRestart(p, delay) {
-    if (!current(p)) return;
+    if (!current(p) || p.radioActive) return;
     clearTimeout(p.timer);
     p.timer = setTimeout(() => {
-      if (!current(p) || !canHear(p.pid)) return;
+      if (!current(p) || !canHear(p.pid) || p.radioActive) return;
       if (id < p.pid) dial(p.pid);
       else {
         post(p, { restart: true });
         scheduleRestart(p, 10500);
       }
     }, delay);
+  }
+  // The offerer initiates fallback. Keep trying WebRTC until both endpoints
+  // have started their audio worklets and confirmed the same session ID.
+  async function backup(p, accepted = false) {
+    if (!current(p) || !radio || !canHear(p.pid) || p.radioActive) return;
+    if (!accepted && (p.connected || id > p.pid)) return;
+    try {
+      if (!p.radioReady) {
+        await radio.start(stream);
+        if (!current(p) || !canHear(p.pid) || p.radioActive) return;
+        p.radioReady = true;
+      }
+      if (!accepted && p.connected) return;
+      if (id > p.pid || !accepted) post(p, { radio: true });
+      if (!accepted) return;
+      clearTimeout(p.timer);
+      clearTimeout(p.backup);
+      p.radioActive = true;
+      p.connected = true;
+      p.blocked = false;
+      p.pc.ontrack =
+        p.pc.onicecandidate =
+        p.pc.onconnectionstatechange =
+        p.pc.oniceconnectionstatechange =
+          null;
+      p.pc.close();
+      p.audio.srcObject = null;
+      p.audio.remove();
+      text();
+    } catch {
+      if (current(p) && !p.connected) scheduleRestart(p, 1800);
+    }
   }
   function play(p) {
     if (!current(p)) return;
@@ -340,6 +401,7 @@ function createVoice(button, status, send, relayOnly) {
   document.addEventListener(
     'pointerdown',
     () => {
+      radio?.resume();
       for (const p of peers.values()) if (p.blocked) play(p);
     },
     { passive: true },
@@ -388,12 +450,18 @@ function createVoice(button, status, send, relayOnly) {
       if (!current(p)) return;
       const state = pc.connectionState || pc.iceConnectionState;
       p.connected = state === 'connected' || state === 'completed';
-      if (p.connected) clearTimeout(p.timer);
-      else if (state === 'failed') scheduleRestart(p, 1300);
-      else if (state === 'disconnected') scheduleRestart(p, 3500);
+      if (p.connected) {
+        clearTimeout(p.timer);
+        clearTimeout(p.backup);
+      } else if (state === 'failed' || state === 'disconnected') {
+        clearTimeout(p.backup);
+        p.backup = setTimeout(() => backup(p), state === 'failed' ? 0 : 1900);
+        scheduleRestart(p, radio ? 7200 : 3500);
+      }
       text();
     };
     pc.oniceconnectionstatechange = pc.onconnectionstatechange = changed;
+    p.backup = setTimeout(() => backup(p), 5400);
     scheduleRestart(p, 13500);
     return p;
   }
@@ -416,6 +484,11 @@ function createVoice(button, status, send, relayOnly) {
   function signal(m) {
     const { from: pid, payload: d } = m;
     let p = peers.get(pid);
+    if (d.radio === true) {
+      if (p && p.sid === d.sid && (id > pid || p.radioReady)) backup(p, true);
+      return;
+    }
+    if (p?.radioActive && p.sid === d.sid) return;
     // A single, deterministic offerer per pair eliminates offer glare. A fresh
     // negotiation ID keeps delayed ICE candidates off the replacement session.
     if (d.restart) {
@@ -456,7 +529,8 @@ function createVoice(button, status, send, relayOnly) {
       } else if (performance.now() - msg.time > 2500) inbox.splice(i, 1);
       else i++;
     }
-    for (const other of roster) if (id < other.id && canHear(other.id) && !peers.has(other.id)) dial(other.id);
+    for (const other of roster)
+      if (id < other.id && canHear(other.id) && !peers.has(other.id)) dial(other.id);
     text();
   }
   return {
@@ -476,7 +550,9 @@ function createVoice(button, status, send, relayOnly) {
     },
     message(m) {
       if (!stream) return;
-      if (m.type === 'ice') {
+      if (m.type === 'radio') {
+        if (radio && peers.get(m.from)?.radioActive && canHear(m.from)) radio.receive(m.from, m.data);
+      } else if (m.type === 'ice') {
         if (Array.isArray(m.servers) && m.servers.length)
           setServers(m.servers, Math.max(2000, Math.min(720000, m.refreshMs || 720000)));
       } else if (m.type === 'voice-ended') {

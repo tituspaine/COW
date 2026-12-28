@@ -1,6 +1,6 @@
 # COW Mobile
 
-[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.2.1
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.2.2
 
 An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The service worker downloads both maps and the game shell for offline practice. Allow the first installation to finish before going offline.
 
@@ -12,7 +12,7 @@ An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, se
 - **Touch** moves on the left and aims on the right. Push forward to sprint, then tap Low to slide. Low toggles crouching. Tap ADS to use the sights. Hold and drag Fire to track targets while firing. The circular arrow reloads.
 - **Desktop** uses click-to-capture, WASD, Shift, C, Space, R, left and right mouse buttons, Tab and Esc.
 - **Voice** starts off. Tap Mic in a live match to request microphone access. Public voice is for teammates. Code rooms use open room voice. Both parties must opt in. Tap again to disconnect. Backgrounding or losing the connection releases microphone capture. Tap to rejoin voice when back. Direct peer connections may disclose IP addresses. Voice is unmoderated and the app does not record calls.
-- **Relay check** in lobby settings opens [a private network test](https://cow-mobile.tituspainework.workers.dev/voice-check). It transmits synthetic audio over two relay-only peer connections for up to 25 seconds without touching the microphone. This validates the relay on that network, independent of speaker output and cross-device tests.
+- **Voice network check** in lobby settings opens [a private network test](https://cow-mobile.tituspainework.workers.dev/voice-check). It tests both Cloudflare TURN and two-way packet delivery on the match connection without touching the microphone. This validates the relay on that network, independent of speaker output and cross-device tests.
 - **Settings** includes adaptive rendering, performance and fidelity profiles, touch aim slowdown, vertical inversion, sound, reduced effects and frame rate. Pause displays the measured average frame rate, 95th-percentile frame duration, drawing-buffer resolution and online latency when available. Measurements use the most recent 600 foreground frames and stay on-device.
 
 ## Architecture
@@ -20,7 +20,7 @@ An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, se
 - A Cloudflare Durable Object owns each map, rule and room combination. The 20 Hz simulation validates movement and firing, handles respawn protection, history-limited hit tests, scores and rounds. Active state is in memory. A WebSocket reconnect can recover a seat for 15 seconds using an in-memory token. A server restart can reset a match.
 - The browser predicts its own movement, reconciles against acknowledged inputs and interpolates other characters. Offline matches run the shared simulation in a Web Worker. Bot routes use the same geometry as collision and visibility.
 - Three.js renders batched arenas, a separate animated first-person rig and skeletal characters. Dynamic resolution and optional low-resolution floor reflections limit GPU work. Textures, ambient sound, spatial effects and fonts are served from the same origin.
-- WebRTC uses an audio-only peer mesh with direct ICE and a Cloudflare TURN fallback. The Worker issues short-lived ICE credentials only to opted-in players in active rooms. No long-lived relay key belongs in the client. The rate limiter is per location and does not cap the Cloudflare bill.
+- WebRTC uses an audio-only peer mesh with direct ICE and a Cloudflare TURN fallback. The Worker issues short-lived ICE credentials only to opted-in players in active rooms. If WebRTC cannot establish a call, two opted-in peers can switch to Radio. Radio sends 12 kHz mono µ-law audio in 60 ms frames over the existing TLS-protected match sockets. The game server can access this audio in transit and immediately forwards it only to eligible listeners. Audio is neither logged nor stored by the app. Each path is rate limited. No long-lived relay key belongs in the client. The rate limiter is per location and does not cap the Cloudflare bill.
 - Accounts, persistent profiles, competitive matchmaking, a native iOS client and production moderation are outside this build. Physical iPhone graphics, heat, speaker routing and live carrier-to-Wi-Fi calls need hardware validation.
 
 ## Development and tests
@@ -40,11 +40,12 @@ The build generates public/app.js, public/offline.js and dist/worker.mjs. Browse
 node scripts/network-smoke.mjs https://cow-mobile.tituspainework.workers.dev
 ```
 
-The optional media test requires Playwright, Chromium and a network with WebRTC access. It uses two synthetic microphones and checks incoming audio energy, reconnection and muting. Run the first command for normal routing or the second to require Cloudflare TURN. The --local-relay option instead needs node-turn 0.0.6 and tests a loopback relay only. The --node-ws option allows the signaling test to use a Node HTTPS proxy.
+The optional media test requires Playwright, Chromium and a network with WebRTC access. It uses two synthetic microphones and checks incoming audio energy, reconnection and muting. Run the first command for normal routing, the second for Cloudflare TURN or the third for Radio with WebRTC deliberately blocked. The --local-relay option instead needs node-turn 0.0.6 and tests a loopback relay only. The --node-ws option allows the signaling test to use a Node HTTPS proxy.
 
 ```sh
 node scripts/voice-smoke.mjs https://cow-mobile.tituspainework.workers.dev
 node scripts/voice-smoke.mjs https://cow-mobile.tituspainework.workers.dev --relay
+node scripts/voice-smoke.mjs https://cow-mobile.tituspainework.workers.dev --radio
 ```
 
 ## Deployment

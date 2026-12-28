@@ -5,13 +5,16 @@ import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 const { chromium } = createRequire(import.meta.url)('playwright');
-const target = new URL(process.argv[2] || 'http://127.0.0.1:8787');
+const target = new URL(process.argv.slice(2).find((arg) => !arg.startsWith('--')) || 'http://127.0.0.1:8787');
 // --local-relay uses an isolated UDP loopback relay for environments without
 // external WebRTC access. It explicitly does NOT verify the production TURN path.
 // --node-ws routes signaling through Node's WebSocket (for HTTPS proxy setups).
 const localRelay = process.argv.includes('--local-relay');
 const relayOnly = localRelay || process.argv.includes('--relay');
 const nodeWs = process.argv.includes('--node-ws');
+// --radio blocks all ICE candidates to exercise the match WebSocket fallback.
+const radio = process.argv.includes('--radio');
+assert.ok(!radio || !relayOnly, 'Use --radio separately from --relay or --local-relay');
 let relay, key;
 if (localRelay) {
   const Turn = createRequire(import.meta.url)('node-turn');
@@ -45,6 +48,14 @@ async function createClient(name) {
   await page.route(target.origin + '/__voice.js', (route) =>
     route.fulfill({ contentType: 'application/javascript', body: code }),
   );
+  for (const [path, file] of [
+    ['/radio.mjs', '../src/radio.mjs'],
+    ['/radio-capture.js', '../public/radio-capture.js'],
+  ]) {
+    await page.route(target.origin + path, (route) =>
+      route.fulfill({ contentType: 'application/javascript', path: new URL(file, import.meta.url).pathname }),
+    );
+  }
   if (nodeWs) {
     await page.route(target.origin + '/api/health', (route) =>
       route.fulfill({ contentType: 'text/html', body: '<body>Voice test</body>' }),
@@ -63,19 +74,58 @@ async function createClient(name) {
   await page.goto(target.origin + '/api/health');
   await page.setContent('<button id="mic">OFF</button><div id="label"></div>');
   await page.evaluate(
-    async ({ room, name, relayOnly, key }) => {
+    async ({ room, name, relayOnly, key, radio }) => {
       const { createTransport } = await import('/__voice.js');
       window.media = [];
       window.rounds = [];
       window.sockets = [];
+      if (radio) {
+        const start = AudioBufferSourceNode.prototype.start;
+        // Count only fresh, non-silent 60 ms decoded voice buffers in a running
+        // context. Replacing the stats object isolates each rejoin from old frames.
+        AudioBufferSourceNode.prototype.start = function (...args) {
+          const result = start.apply(this, args);
+          const b = this.buffer,
+            stats = window.radioStats;
+          if (!stats || b?.sampleRate !== 12000 || b.length !== 720 || this.context.state !== 'running')
+            return result;
+          const when = args[0] || this.context.currentTime;
+          if (!Number.isFinite(when) || when > this.context.currentTime + 1) return result;
+          const samples = b.getChannelData(0);
+          let energy = 0;
+          for (const value of samples) energy += value * value;
+          if (energy > 1e-5) {
+            stats.firstMs ??= Math.round(performance.now() - stats.since);
+            stats.scheduled++;
+            this.addEventListener(
+              'ended',
+              () => {
+                stats.finished++;
+              },
+              { once: true },
+            );
+          }
+          return result;
+        };
+      }
       window.RTCPeerConnection = class extends RTCPeerConnection {
         constructor(options) {
           super(
-            key
-              ? { ...options, iceServers: [{ urls: 'turn:127.0.0.1:3478', username: 'test', credential: key }] }
-              : options,
+            radio
+              ? { ...options, iceTransportPolicy: 'relay', iceServers: [] }
+              : key
+                ? {
+                    ...options,
+                    iceServers: [{ urls: 'turn:127.0.0.1:3478', username: 'test', credential: key }],
+                  }
+                : options,
           );
           window.media.push(this);
+        }
+        setConfiguration(options) {
+          return super.setConfiguration(
+            radio ? { ...options, iceTransportPolicy: 'relay', iceServers: [] } : options,
+          );
         }
       };
       window.WebSocket = class extends WebSocket {
@@ -96,11 +146,32 @@ async function createClient(name) {
       });
       window.testClient.start({ room, map: 'harbor', rule: 'engagement', name, weapon: 'VELA' });
     },
-    { room, name, relayOnly, key },
+    { room, name, relayOnly, key, radio },
   );
   return page;
 }
+async function beginCheck() {
+  if (!radio) return;
+  await Promise.all(
+    clients.map((page) =>
+      page.evaluate(() => {
+        window.radioStats = { since: performance.now(), firstMs: null, scheduled: 0, finished: 0 };
+      }),
+    ),
+  );
+}
 async function receiveAudio(page) {
+  if (radio) {
+    await page.waitForFunction(() => window.radioStats.finished >= 4, null, { timeout: 14000 });
+    const info = await page.evaluate(() => ({
+      path: 'match WebSocket',
+      firstMs: window.radioStats.firstMs,
+      nonSilentBuffers: window.radioStats.finished,
+      rtcConnected: window.media.some((peer) => peer.connectionState === 'connected'),
+    }));
+    assert.equal(info.rtcConnected, false, 'Unexpected RTC audio during radio fallback test');
+    return info;
+  }
   let info;
   for (let i = 0; i < 100; i++) {
     info = await page.evaluate(async () => {
@@ -138,12 +209,18 @@ try {
       }),
     ),
   );
+  await beginCheck();
   await Promise.all(clients.map((page) => page.locator('#mic').click()));
   console.log('Two-way microphone audio', await Promise.all(clients.map(receiveAudio)));
   const [a, b] = clients;
   await a.locator('#mic').click();
-  await b.waitForFunction(() => window.media.at(-1)?.connectionState === 'closed');
+  if (radio) {
+    await b.waitForFunction(() => window.state.players.filter((p) => !p.bot && p.voice).length === 1);
+  } else {
+    await b.waitForFunction(() => window.media.at(-1)?.connectionState === 'closed');
+  }
   assert.equal(await a.evaluate(() => document.querySelectorAll('audio').length), 0);
+  await beginCheck();
   await a.locator('#mic').click();
   console.log('Mute, release and rejoin', await Promise.all(clients.map(receiveAudio)));
   await a.evaluate(() => window.sockets.at(-1).close(4000, 'test network loss'));
@@ -154,6 +231,7 @@ try {
   }));
   assert.deepEqual(res, { same: true, off: true });
   console.log('Reconnected to same player with microphone off');
+  await beginCheck();
   await a.locator('#mic').click();
   console.log('Audio after match reconnect', await Promise.all(clients.map(receiveAudio)));
 } catch (err) {
@@ -164,6 +242,7 @@ try {
         .evaluate(() => ({
           status: document.getElementById('label').textContent,
           network: window.net,
+          radio: window.radioStats,
           error: window.error,
           connections: window.media.map((p) => [p.connectionState, p.iceConnectionState, p.signalingState]),
         }))

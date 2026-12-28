@@ -11,13 +11,14 @@
     <main class="screen" id="warning">
       <div class="warning-card">
         <div class="brand">COW<span>Mobile</span></div>
-        <h2>Voice relay check</h2>
+        <h2>Voice network check</h2>
         <p>
-          Send a short synthetic audio signal both ways through Cloudflare. This checks your current network
-          without opening the microphone or playing sound.
+          Test Cloudflare TURN and the backup match connection with synthetic audio. Your microphone
+          and speakers stay off.
         </p>
         <button class="primary" id="run">Run check <b>››</b></button>
         <p id="status" role="status">The check takes up to 25 seconds.</p>
+        <p id="backup" role="status"></p>
         <a
           class="ghost"
           href="/"

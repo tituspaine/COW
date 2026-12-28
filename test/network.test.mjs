@@ -48,6 +48,7 @@ async function join(room, resume) {
     send: (x) => sock.send(JSON.stringify(x)),
     close: () => sock.close(1000, 'leave'),
     signals: [],
+    radio: [],
     self: () => c.state?.players.find((p) => p.id === c.welcome?.id),
   };
   clients.push(c);
@@ -59,6 +60,8 @@ async function join(room, resume) {
     if (m.type === 'welcome') c.welcome = m;
     if (m.type === 'full') c.full = true;
     if (m.type === 'signal') c.signals.push(m);
+    if (m.type === 'radio') c.radio.push(m);
+    if (m.type === 'pong') c.pong = m.at;
     if (m.type === 'ice') c.ice = m;
   };
   c.disconnect = () => sock.close(4000, 'test network loss');
@@ -91,9 +94,80 @@ test('scope checks prevent opposing-team and non-audio signaling', async () => {
   assert.equal(c.signals.length, 1);
   assert.equal(c.signals[0].payload.restart, true);
   assert.equal(c.signals[0].from, a.self().id);
+  await Promise.all([a, b, c].map((p) => consent(p, true)));
+  relay(b, { sid: 'radio-1', radio: true });
+  relay(c, { sid: 'radio-1', radio: true });
+  a.send({ type: 'radio', to: [a.self().id, b.self().id, c.self().id, c.self().id], data: frame });
+  await until(() => c.radio.length > 0);
+  assert.equal(c.signals[1]?.payload.radio, true);
+  assert.equal(b.signals.length, 0);
+  assert.equal(a.radio.length + b.radio.length, 0);
+  assert.deepEqual(c.radio, [{ type: 'radio', from: a.self().id, data: frame }]);
   a.close();
   b.close();
   c.close();
+});
+
+const frame = Buffer.alloc(720, 255).toString('base64');
+async function consent(peer, radio, enabled = true) {
+  const at = (peer.pong || 0) + 1;
+  peer.send({ type: 'voice', enabled, radio });
+  peer.send({ type: 'ping', at });
+  await until(() => peer.pong === at);
+}
+test('radio requires mutual consent, exact frames and explicit private recipients', async () => {
+  const a = await join('PRIVACY'),
+    b = await join('PRIVACY'),
+    c = await join('PRIVACY');
+  const radio = (data = frame) => a.send({ type: 'radio', to: [b.self().id], data });
+  const handshake = () => a.send({ type: 'signal', to: b.self().id, payload: { sid: 'check', radio: true } });
+  await Promise.all([consent(a, true), consent(b, false), consent(c, true)]);
+  radio();
+  handshake();
+  await consent(a, false);
+  await consent(b, true);
+  radio();
+  handshake();
+  await consent(a, true);
+  radio(frame.slice(1));
+  radio(frame + 'A');
+  radio(frame.slice(1) + '=');
+  radio({ nested: frame });
+  handshake();
+  radio();
+  await until(() => b.radio.length > 0);
+  assert.equal(b.signals.length, 1);
+  assert.deepEqual(b.radio, [{ type: 'radio', from: a.self().id, data: frame }]);
+  await consent(b, true, false);
+  radio();
+  handshake();
+  await consent(a, true);
+  await consent(b, true);
+  await wait(80);
+  assert.equal(b.signals.length, 1);
+  assert.equal(b.radio.length, 1);
+  assert.equal(c.radio.length, 0);
+  assert.ok(!JSON.stringify(c.state).includes(frame));
+  for (const peer of [a, b, c]) peer.close();
+});
+
+test('bursting radio drops excess frames without starving gameplay or exhausting input tokens', async () => {
+  const a = await join('BURST'),
+    b = await join('BURST');
+  await Promise.all([consent(a, true), consent(b, true)]);
+  const packet = { type: 'radio', to: [b.self().id], data: frame };
+  const start = performance.now();
+  for (let i = 0; i < 180; i++) a.send(packet);
+  a.send({ type: 'input', seq: 51, yaw: a.self().yaw, z: 0 });
+  await until(() => a.self().seq === 51 && b.radio.length > 0);
+  const count = b.radio.length;
+  assert.ok(count <= 8 + Math.ceil((performance.now() - start) / 50));
+  assert.ok(count < 180);
+  await wait(100);
+  a.send(packet);
+  await until(() => b.radio.length > count);
+  a.close();
+  b.close();
 });
 
 test('a transient drop preserves the private seat and releases microphone consent', async () => {

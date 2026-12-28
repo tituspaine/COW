@@ -11,7 +11,14 @@ run.onclick = async () => {
   const ac = new AbortController(),
     peers = [],
     tracks = [];
+  const backup = document.querySelector('#backup');
+  backup.textContent = 'Radio backup · Waiting for room';
   let ws,
+    partner,
+    myId,
+    theirId,
+    sent = false,
+    received = 0,
     ctx,
     timeout,
     relayed = 0,
@@ -26,6 +33,39 @@ run.onclick = async () => {
     ac.signal.addEventListener('abort', () => reject(Error('timeout')), { once: true }),
   );
   const room = crypto.randomUUID().replaceAll('-', '').toUpperCase().slice(0, 10);
+  // Compare a known 60 ms sample on each leg of the match route. No local
+  // playback, recording, third-party test service or other room is involved.
+  const frame = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(720))));
+  const doneLeg = (bit) => {
+    received |= bit;
+    if (received === 3) backup.textContent = 'Radio backup passed · Packets arrived both ways';
+  };
+  function testRadio(url) {
+    backup.textContent = 'Radio backup · Checking both directions…';
+    partner = new WebSocket(url);
+    const write = (packet) => {
+      if (partner.readyState === 1) partner.send(JSON.stringify(packet));
+    };
+    partner.onmessage = ({ data }) => {
+      const m = JSON.parse(data);
+      if (m.type === 'hello') write({ type: 'join', name: 'Radio test', weapon: 'VELA' });
+      if (m.type === 'welcome') {
+        theirId = m.id;
+        write({ type: 'voice', enabled: true, radio: true });
+      }
+      if (m.type === 'probe') write({ type: 'probe', n: m.n });
+      if (
+        !sent &&
+        m.type === 'state' &&
+        [myId, theirId].every((id) => m.players.some((p) => p.id === id && p.voice))
+      ) {
+        sent = true;
+        send({ type: 'radio', to: [theirId], data: frame });
+        write({ type: 'radio', to: [myId], data: frame });
+      }
+      if (m.type === 'radio' && m.from === myId && m.data === frame) doneLeg(1);
+    };
+  }
   async function exercise() {
     if (!window.RTCPeerConnection) throw Error('unsupported');
     ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -41,11 +81,14 @@ run.onclick = async () => {
         const m = JSON.parse(event.data);
         if (m.type === 'hello') send({ type: 'join', name: 'Voice check', weapon: 'VELA' });
         if (m.type === 'welcome') {
+          myId = m.id;
           phase = 'credentials';
           note('Checking relay access…');
-          send({ type: 'voice', enabled: true });
+          send({ type: 'voice', enabled: true, radio: true });
           send({ type: 'ice' });
+          testRadio(url);
         }
+        if (m.type === 'radio' && m.from === theirId && m.data === frame) doneLeg(2);
         if (m.type === 'probe') send({ type: 'probe', n: m.n });
         if (m.type === 'ice')
           resolve(m.servers.filter((s) => [].concat(s.urls).some((u) => /^turns?:/.test(u))));
@@ -124,9 +167,13 @@ run.onclick = async () => {
               ? 'The relay connected, but packet delivery could not be verified.'
               : relayed
                 ? 'The relay responded, but the audio link failed.'
-                : 'This network could not reach the relay. Direct voice may still work.',
+                : 'Cloudflare TURN was unreachable here. Direct calls and radio use separate paths.',
     );
   } finally {
+    for (let i = 0; partner && received !== 3 && i < 30 && !ac.signal.aborted; i++) await wait(100);
+    if (received !== 3) backup.textContent = 'Radio backup · Packet delivery unverified';
+    if (partner?.readyState === 1) partner.send(JSON.stringify({ type: 'leave' }));
+    partner?.close(1000, 'leave');
     done = true;
     clearTimeout(timeout);
     cancel = null;

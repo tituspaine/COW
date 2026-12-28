@@ -62,16 +62,19 @@ export default {
 
 // Only allow the audio call protocol through the match. Drop data channels, video
 // and arbitrary messages. Both endpoints also have to be opted in to this scope.
-function validSignal(d) {
+function validSignal(d, allowRadio) {
   if (!d || typeof d !== 'object') return false;
   if (d.sid != null && !(typeof d.sid === 'string' && /^[\da-z-]{1,48}$/i.test(d.sid))) return false;
   const keys = Object.keys(d).filter((k) => k !== 'sid');
   if (keys.length !== 1) return false;
+  if (d.radio === true) return allowRadio && typeof d.sid === 'string';
   if (d.restart === true) return true;
   const c = d.candidate;
   if (c)
     return (
-      typeof c.candidate === 'string' && c.candidate.length <= 1300 && /^candidate:[^\r\n]+$/.test(c.candidate)
+      typeof c.candidate === 'string' &&
+      c.candidate.length <= 1300 &&
+      /^candidate:[^\r\n]+$/.test(c.candidate)
     );
   const desc = d.description;
   if (
@@ -117,6 +120,9 @@ export class MatchRoom extends DurableObject {
         joined: false,
         tokens: 125,
         stamp: now,
+        radio: false,
+        radioTokens: 8,
+        radioStamp: now,
         last: now,
         started: now,
         probeAt: 0,
@@ -156,6 +162,37 @@ export class MatchRoom extends DurableObject {
       const other = t.joined && this.match.players.get(t.id);
       if (other?.voice && (this.match.voiceScope === 'room' || p.team === other.team))
         this.send(t, { type: 'voice-ended', from: p.id });
+    }
+  }
+  radio(peer, x, now) {
+    // Short bursts are fine, but stale audio must never delay gameplay.
+    // Neither the bytes nor recipient lists enter game state, logs or storage.
+    if (!peer.joined || !peer.radio) return;
+    peer.radioTokens = Math.min(8, peer.radioTokens + Math.max(0, now - peer.radioStamp) * 0.02);
+    peer.radioStamp = now;
+    if (peer.radioTokens < 1) return;
+    peer.radioTokens--;
+    const sender = this.match.players.get(peer.id);
+    if (!sender?.voice || sender.bot || sender.disconnected) return;
+    if (
+      !Array.isArray(x.to) ||
+      !x.to.length ||
+      x.to.length >= MAX_PLAYERS ||
+      typeof x.data !== 'string' ||
+      x.data.length !== 960 ||
+      !/^[A-Za-z0-9+/]+$/.test(x.data)
+    )
+      return;
+    let packet;
+    for (const id of new Set(x.to)) {
+      if (typeof id !== 'string' || id.length !== 36 || id === peer.id) continue;
+      const target = this.connections.get(id);
+      if (!target?.joined || !target.radio) continue;
+      const other = this.match.players.get(id);
+      if (!other?.voice || other.bot || other.disconnected) continue;
+      if (this.match.voiceScope !== 'room' && sender.team !== other.team) continue;
+      packet ??= JSON.stringify({ type: 'radio', from: peer.id, data: x.data });
+      this.send(target, packet);
     }
   }
   remove(peer, leave = false, code = 1000, reason = '') {
@@ -241,7 +278,11 @@ export class MatchRoom extends DurableObject {
     const { seat } = peer;
     if (seat.fetching) return;
     if (seat.iceServers && now < seat.refresh) {
-      this.send(peer, { type: 'ice', servers: seat.iceServers, refreshMs: Math.max(2000, seat.refresh - now) });
+      this.send(peer, {
+        type: 'ice',
+        servers: seat.iceServers,
+        refreshMs: Math.max(2000, seat.refresh - now),
+      });
       return;
     }
     seat.fetching = true;
@@ -257,7 +298,10 @@ export class MatchRoom extends DurableObject {
               'https://rtc.live.cloudflare.com/v1/turn/keys/' + this.env.TURN_KEY + '/credentials/generate',
               {
                 method: 'POST',
-                headers: { Authorization: 'Bearer ' + this.env.TURN_TOKEN, 'Content-Type': 'application/json' },
+                headers: {
+                  Authorization: 'Bearer ' + this.env.TURN_TOKEN,
+                  'Content-Type': 'application/json',
+                },
                 body: JSON.stringify({ ttl: ICE_TTL }),
                 signal: ac.signal,
               },
@@ -297,16 +341,18 @@ export class MatchRoom extends DurableObject {
       return;
     }
     const now = Date.now();
+    let x;
+    try {
+      x = JSON.parse(data);
+    } catch {}
+    if (x?.type === 'radio') {
+      this.radio(peer, x, now);
+      return;
+    }
     peer.tokens = Math.min(125, peer.tokens + (now - peer.stamp) * 0.05);
     peer.stamp = now;
     if (--peer.tokens < 0) {
       this.remove(peer, true, 1008, 'Rate limit');
-      return;
-    }
-    let x;
-    try {
-      x = JSON.parse(data);
-    } catch {
       return;
     }
     if (!x || typeof x !== 'object') return;
@@ -338,6 +384,7 @@ export class MatchRoom extends DurableObject {
       return;
     }
     if (x.type === 'voice') {
+      peer.radio = x.enabled === true && x.radio === true;
       if (x.enabled === true) {
         if (!p.voice) peer.lastIce = 0;
         p.voice = true;
@@ -352,7 +399,7 @@ export class MatchRoom extends DurableObject {
         t !== peer &&
         other?.voice &&
         (this.match.voiceScope === 'room' || other.team === p.team) &&
-        validSignal(x.payload)
+        validSignal(x.payload, peer.radio && t.radio)
       )
         this.send(t, { type: 'signal', from: peer.id, payload: x.payload });
       return;

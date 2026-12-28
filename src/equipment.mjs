@@ -12,6 +12,7 @@ const V = T.Vector3,
   Q = new T.Quaternion();
 const unit = new T.BoxGeometry(),
   sphere = new T.SphereGeometry(1, 12, 8),
+  distantBall = new T.SphereGeometry(1, 6, 4),
   lowBall = new T.SphereGeometry(1, 8, 6);
 const boxes = new Map(),
   poles = new Map(),
@@ -79,7 +80,8 @@ class Batch {
   }
   box(c, x, y, z, w, h, d, r = 0, rot = null, f = 0.38) {
     let shape = unit;
-    if (r) {
+    if (this.distant && min(w, h, d) < 0.024 && max(w, h, d) < 0.32) return;
+    if (r && !this.distant) {
       const key = [w, h, d, r].join(':');
       if (!boxes.has(key)) boxes.set(key, new RoundedBoxGeometry(w, h, d, 1, r));
       shape = boxes.get(key);
@@ -88,9 +90,13 @@ class Batch {
     this.add(shape, c, x, y, z, w, h, d, rot, f);
   }
   orb(c, x, y, z, w, h, d, rot = null, f = 0.06) {
-    this.add(this.joints ? lowBall : sphere, c, x, y, z, w, h, d, rot, f);
+    this.add(this.distant ? distantBall : this.joints ? lowBall : sphere, c, x, y, z, w, h, d, rot, f);
   }
   tube(c, a, b, r, top = r, sides = 10, f = 0.42) {
+    if (this.distant) {
+      if (r < 0.012) return;
+      sides = 6;
+    }
     const from = new V(...a),
       dir = new V(...b).sub(from),
       length = dir.length();
@@ -786,7 +792,13 @@ function fieldMaterial() {
   map.generateMipmaps = true;
   map.needsUpdate = true;
   actorMat = shared(
-    new T.MeshPhongMaterial({ vertexColors: true, map, shininess: 16, specular: 0x222423, emissive: 0x0a0c10 }),
+    new T.MeshPhongMaterial({
+      vertexColors: true,
+      map,
+      shininess: 16,
+      specular: 0x222423,
+      emissive: 0x0a0c10,
+    }),
   );
   return actorMat;
 }
@@ -802,8 +814,8 @@ const bind = [
   [7, 0.105, 0.516, 0],
   [8, 0.105, 0.092, 0],
 ];
-function figure(team, id) {
-  const key = [team, id].join('.');
+function figure(team, id, distant = false) {
+  const key = [team, id, distant].join('.');
   if (figureCache.has(key)) return figureCache.get(key);
   const b = new Batch(true),
     cloth = team ? 0xaf9e78 : 0x76888c,
@@ -812,6 +824,7 @@ function figure(team, id) {
   const stitch = team ? 0x998364 : 0x637175,
     band = team ? 0xfd7e3e : 0x48bdff;
   b.fabric = new Set([cloth, canvas]);
+  b.distant = distant;
   b.orb(cloth, 0, 0.957, 0, 0.214, 0.153, 0.152);
   b.box(pad, 0, 1.0, 0, 0.405, 0.085, 0.282, 0.022);
   b.box(iron, 0, 0.989, -0.151, 0.092, 0.061, 0.018);
@@ -1000,10 +1013,17 @@ function updateActor(dt, a, p, t) {
   const u = a.userData,
     b = u.bones,
     alive = p.hp > 0;
-  if (u.team !== p.team || u.weapon !== p.weapon) {
+  // Screen footprint accounts for zoom and dynamic resolution. Hysteresis
+  // keeps a runner at the transition from flipping meshes every frame.
+  const distance = max(0.25, a.position.distanceTo(this.camera.position));
+  const pixels =
+    (0.93 * this.renderer.domElement.height * this.camera.projectionMatrix.elements[5]) / distance;
+  const distant = pixels < (u.distant ? 84 : 65);
+  if (u.team !== p.team || u.weapon !== p.weapon || !!u.distant !== distant) {
     u.team = p.team;
     u.weapon = p.weapon;
-    u.model.geometry = figure(p.team, p.weapon);
+    u.distant = distant;
+    u.model.geometry = figure(p.team, p.weapon, distant);
   }
   let vx = p.vx ?? (a.position.x - u.x) / max(0.004, dt),
     vz = p.vz ?? (a.position.z - u.z) / max(0.004, dt);
