@@ -71,7 +71,8 @@ jobs:
               const code='Q'+process.argv[2].slice(0,9).toUpperCase();
               await p.goto('https://cow-mobile.tituspainework.workers.dev/voice-pair?pair='+code);
               await p.click('#start');
-              await p.waitForFunction(()=>document.querySelector('#rx').textContent.includes('Audio received')&&document.querySelector('#paths').textContent.includes('Different network providers'),undefined,{timeout:75000});
+              await p.getByText('Audio received',{exact:false}).waitFor({timeout:75000});
+              await p.getByText('Different network providers detected',{exact:false}).waitFor({timeout:12000});
               await p.waitForTimeout(6500);
               const result=await p.locator('.readout').innerText();
               console.log('Pair result:',result.replace(/\s+/g,' '));
