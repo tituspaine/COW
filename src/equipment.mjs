@@ -676,13 +676,15 @@ function receiver(parent, id, build) {
   if (id === 'ROOK') return sidearm(parent);
   const [butt, barrel, mag, tip, scope, grip, paint] = Array.from(build, Number),
     coating = coatings[paint];
-  const long = id === 'TERN',
-    compact = id === 'ARK',
-    end = (compact ? -0.54 : long ? -0.79 : -0.68) + [0, 0.054, -0.09][barrel],
-    muzzle = end - (long ? 0.24 : compact ? 0.105 : 0.145) - [0, 0.019, 0.107][tip];
+  const long = id === 'TERN' || id === 'HERON',
+    compact = id === 'ARK' || id === 'WASP',
+    pump = id === 'MAKO',
+    end = ({ WASP: -0.47, MAKO: -0.6, HERON: -0.83 }[id] ?? (compact ? -0.54 : long ? -0.79 : -0.68)) + [0, 0.054, -0.09][barrel],
+    muzzle = end - ({ MAKO: 0.2, HERON: 0.36 }[id] ?? (long ? 0.24 : compact ? 0.105 : 0.145)) - [0, 0.019, 0.107][tip];
   const b = new Batch(),
-    alloy = coating ? coating[0] : long ? 0x807355 : compact ? 0x32393b : 0x535750,
-    stock = coating ? coating[1] : long ? 0x5b513f : compact ? 0x24292b : 0x3d423a;
+    tone = { WASP: [0x3c4046, 0x22262b], MAKO: [0x33302d, 0x6b4527], HERON: [0x4d5648, 0x39412f] }[id],
+    alloy = coating ? coating[0] : tone ? tone[0] : long ? 0x807355 : compact ? 0x32393b : 0x535750,
+    stock = coating ? coating[1] : tone ? tone[1] : long ? 0x5b513f : compact ? 0x24292b : 0x3d423a;
   b.coating = coating;
   b.box(charcoal, 0, -0.018, -0.151, 0.068, 0.081, 0.325, 0.011);
   b.box(alloy, 0, 0.015, -0.163, 0.073, 0.063, 0.339, 0.009);
@@ -795,7 +797,30 @@ function receiver(parent, id, build) {
     for (let s of [-1, 1])
       b.tube(iron, [0.008 * s, 0.067, end + 0.026], [0.014 * s, 0.082, end + 0.026], 0.004, 0.003);
   }
-  const opticId = scope === 1 ? 'ARK' : scope === 2 ? 'TERN' : id;
+  if (id === 'MAKO') {
+    // Heavy smoothbore with a ribbed sleeve and a carrier tube under it.
+    b.axis(charcoal, 0, 0.004, (muzzle + end) / 2 + 0.03, 0.023, end - muzzle + 0.06, 20);
+    b.axis(iron, 0, -0.04, (muzzle + end) / 2 + 0.06, 0.017, end - muzzle + 0.02, 16);
+    b.box(iron, 0, -0.018, muzzle + 0.05, 0.03, 0.06, 0.018, 0.004);
+    for (let j = 0; j < 7; j++) b.box(stock, 0, -0.004, end + 0.045 + j * 0.034, 0.092, 0.098, 0.022, 0.008);
+    b.box(iron, 0, 0.034, muzzle + 0.02, 0.006, 0.02, 0.012, 0.001);
+  } else if (id === 'HERON') {
+    // Fluted free-floating barrel, folded bipod, raised cheek rest.
+    for (let j = 0; j < 6; j++)
+      b.box(seam, 0.0155 * cos((j * PI) / 3), 0.0155 * sin((j * PI) / 3), end - 0.1, 0.004, 0.004, 0.15, 0.001);
+    for (const s of [-1, 1]) {
+      b.tube(black, [0.022 * s, -0.052, end + 0.06], [0.03 * s, -0.062, end + 0.3], 0.008, 0.007, 8);
+      b.orb(rubber, 0.03 * s, -0.062, end + 0.31, 0.011, 0.011, 0.014);
+    }
+    b.box(stock, 0, 0.052, 0.166, 0.046, 0.024, 0.13, 0.009);
+    b.tube(bright, [0.043, 0.012, -0.075], [0.083, -0.012, -0.066], 0.006, 0.006, 10);
+    b.orb(black, 0.088, -0.015, -0.065, 0.013, 0.013, 0.013);
+  } else if (id === 'WASP') {
+    b.box(charcoal, 0, -0.03, end + 0.02, 0.05, 0.04, 0.05, 0.008);
+    b.ring(iron, 0, 0, muzzle + 0.02, 0.018, 0.026, 0.05, 20);
+    for (const s of [-1, 1]) b.box(0xd59a3a, s * 0.0375, -0.012, -0.12, 0.002, 0.014, 0.05);
+  }
+  const opticId = scope === 1 ? 'ARK' : scope === 2 ? 'TERN' : { WASP: 'ARK', MAKO: 'ARK', HERON: 'TERN' }[id] || id;
   const sight = optical(parent, b, opticId);
   sight.long = opticId === 'TERN';
   if (scope === 1) b.box(alloy, 0, 0.154, -0.169, 0.095, 0.008, 0.054, 0.002);
@@ -844,6 +869,10 @@ function receiver(parent, id, build) {
       m.tube(stock, [0, -0.151, s * 0.035 - 0.01], [0, -0.194, s * 0.026 - 0.01], 0.009);
     m.axis(stock, 0, -0.194, -0.01, 0.01, 0.055);
   }
+  if (id === 'WASP') {
+    magazine.scale.set(0.82, 1.3, 0.72);
+  } else if (id === 'MAKO') magazine.scale.set(1.25, 0.78, 1.16);
+  else if (id === 'HERON') magazine.scale.set(1.05, 0.55, 1.2);
   m.mesh(magazine);
   return { sight, muzzle, magazine };
 }
@@ -899,7 +928,7 @@ function sleeve(b, a, d, r) {
 }
 function hands(parent, id) {
   if (id === 'ROOK') return sidearmHands(parent);
-  const g = group(parent, 0, 0, id === 'ARK' ? -0.368 : id === 'TERN' ? -0.473 : -0.438),
+  const g = group(parent, 0, 0, { ARK: -0.368, TERN: -0.473, WASP: -0.335, MAKO: -0.42, HERON: -0.48 }[id] ?? -0.438),
     left = new Batch(),
     right = new Batch();
   sleeve(left, [-0.083, -0.065, 0.067], [-0.383, -0.267, 0.35], 0.055);
@@ -1009,11 +1038,37 @@ function hands(parent, id) {
 }
 // The same body mesh is used in the hand and on the server-driven trajectory.
 // Distinct shape and banding make the two payloads legible without a HUD.
-export function throwableGeometry(smoke) {
-  const b = new Batch(),
+export function throwableGeometry(kind) {
+  const smoke = kind === 'smoke',
+    b = new Batch(),
     c = smoke ? 0x586463 : 0x6d6746,
     color = smoke ? 0x94e2ec : 0xff9948;
-  if (smoke) {
+  if (kind === 'flash') {
+    // Vented steel body with a pale band.
+    b.tube(0x8b9092, [0, -0.06, 0], [0, 0.05, 0], 0.029, 0.029, 6);
+    for (const y of [-0.06, 0.044]) b.tube(charcoal, [0, y, 0], [0, y + 0.012, 0], 0.034, 0.034, 6);
+    for (let k = 0; k < 6; k++)
+      for (const y of [-0.028, 0.012])
+        b.orb(black, 0.027 * cos((k * PI) / 3 + 0.52), y, 0.027 * sin((k * PI) / 3 + 0.52), 0.007, 0.009, 0.007);
+    b.tube(0xe9eef0, [0, -0.01, 0], [0, -0.002, 0], 0.031, 0.031, 12);
+  } else if (kind === 'fire') {
+    b.tube(0x7c2f1c, [0, -0.06, 0], [0, 0.034, 0], 0.036, 0.036, 16);
+    b.tube(0x7c2f1c, [0, 0.034, 0], [0, 0.052, 0], 0.036, 0.022, 16);
+    for (const y of [-0.05, 0.02]) b.tube(0xf0a23c, [0, y, 0], [0, y + 0.007, 0], 0.037, 0.037, 16);
+    b.box(black, 0, -0.016, 0.036, 0.034, 0.036, 0.002);
+  } else if (kind === 'mine') {
+    b.box(0x4d5240, 0, 0, 0, 0.078, 0.13, 0.045, 0.006);
+    b.box(black, 0, 0.03, 0.024, 0.05, 0.03, 0.006, 0.002);
+    b.orb(0xff5a2a, 0.0, 0.03, 0.028, 0.006, 0.006, 0.004);
+    b.box(sand, 0, -0.03, 0.023, 0.06, 0.018, 0.002);
+    return b.geometry();
+  } else if (kind === 'stim') {
+    b.tube(0xdfe6e6, [0, -0.06, 0], [0, 0.045, 0], 0.014, 0.014, 14);
+    b.tube(0x39a98c, [0, -0.03, 0], [0, 0.02, 0], 0.0152, 0.0152, 14);
+    b.tube(charcoal, [0, 0.045, 0], [0, 0.066, 0], 0.009, 0.009, 10);
+    b.tube(bright, [0, -0.09, 0], [0, -0.06, 0], 0.0022, 0.0022, 6);
+    return b.geometry();
+  } else if (smoke) {
     b.tube(c, [0, -0.063, 0], [0, 0.056, 0], 0.037, 0.037, 16);
     for (let y of [-0.062, 0.052]) b.tube(iron, [0, y, 0], [0, y + 0.004, 0], 0.04, 0.04, 16);
     for (let y of [-0.047, 0.029]) b.tube(color, [0, y, 0], [0, y + 0.009, 0], 0.038, 0.038, 16);
@@ -1067,8 +1122,9 @@ function actionGlove(scene) {
   for (let j = 0; j < 6; j++)
     palm.box(sand, -0.106 + j * 0.007, 0.003, 0.122 - j * 0.002, 0.004, 0.001, 0.002);
   palm.mesh(root);
-  for (const smoke of [true, false]) {
-    const prop = new T.Mesh(throwableGeometry(smoke), surface());
+  for (const kind of ['smoke', 'frag', 'flash', 'fire', 'mine', 'stim']) {
+    const prop = new T.Mesh(throwableGeometry(kind), surface());
+    prop.userData.kind = kind;
     prop.position.set(-0.004, 0.01, -0.003);
     props.push(prop);
     root.add(prop);
@@ -1128,8 +1184,8 @@ function actionFrame(world, dt, me, root, hand, sight, m, reduced) {
       0.07 + (j - 1.5) * 0.02 + 1.03 * open,
       0.08 * (1.5 - j) * open,
     );
-  rig.props[0].visible = toss && time < release && (me.throwingKind || world.throwKind) !== 'frag';
-  rig.props[1].visible = toss && time < release && (me.throwingKind || world.throwKind) === 'frag';
+  const holding = me.throwingKind || world.throwKind || 'smoke';
+  for (const prop of rig.props) prop.visible = toss && time < release && prop.userData.kind === holding;
 }
 
 function createRig(id, build) {
@@ -1339,7 +1395,7 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
     shell.userData.rise = 1.17 + Math.random() * 0.46;
     shell.userData.side = 1.73 + Math.random() * 0.75;
     shell.userData.spin = 45 + Math.random() * 37;
-    m.torsion += (Math.random() - 0.5) * (id === 'TERN' ? 2.3 : 1.22);
+    m.torsion += (Math.random() - 0.5) * (gun.delay > 0.25 ? 2.3 : 1.22);
   }
   m.wasFlash = spark;
   m.torsion *= Math.exp(-dt * 19);
@@ -1409,7 +1465,7 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
   const recoil =
       (this.kick * 0.76 + 0.52 * stockReturn) *
       gun.recoil *
-      (id === 'TERN' ? 1.18 : id === 'ARK' ? 0.72 : 1) *
+      ({ TERN: 1.18, ARK: 0.72, WASP: 0.6, MAKO: 1.35, HERON: 1.4 }[id] ?? 1) *
       (reduced ? 0.36 : 1),
     sliding = m.slide * response;
   const lift = soft(0, 1, m.draw) * response,
@@ -1474,7 +1530,17 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
   );
   magazine.position.set(-0.052 * draw, -0.048 - 0.284 * draw + 0.009 * seat, -0.207 + 0.072 * draw);
   magazine.rotation.set(0.05 * draw, 0.11 * draw, draw * 0.25);
-  handle.position.z = rack * 0.075 + recoil * 0.78;
+  // The heavy weapons are worked by hand between shots.
+  const manual = id === 'HERON' || id === 'MAKO',
+    span = gun.delay,
+    cyc = manual && !me.reloading && m.kickStrength ? clamp((m.kickAge - span * 0.26) / (span * 0.62), 0, 1) : 0,
+    work = cyc > 0 && cyc < 1 ? soft(0, 0.4, cyc) * (1 - soft(0.55, 1, cyc)) : 0;
+  handle.position.z = rack * 0.075 + recoil * 0.78 + work * 0.085;
+  if (work) {
+    root.rotation.z -= 0.13 * work * response * (1 - 0.6 * ads);
+    root.rotation.x += 0.045 * work * response * (1 - 0.7 * ads);
+    if (id === 'MAKO') hand.position.z += 0.1 * work;
+  }
   if (id === 'ROOK') {
     root.position.z -= 0.113 + 0.037 * ads;
     root.position.y += 0.026 * hip;
@@ -2081,7 +2147,7 @@ function figure(team, id, distant = false, faceIndex = 0) {
       b.box(charcoal, 0.106, 1.563, -0.332, 0.036, 0.024, 0.036);
     }
     b.slot = 18;
-    const diff = id === 'TERN' ? 0.15 : id === 'ARK' ? -0.105 : 0;
+    const diff = { TERN: 0.15, ARK: -0.105, WASP: -0.16, MAKO: -0.02, HERON: 0.27 }[id] ?? 0;
     b.axis(black, 0.106, 1.42, -0.699 - diff * 0.5, 0.023, 0.26 + diff, 8);
     b.axis(iron, 0.106, 1.42, -0.807 - diff, 0.028, 0.105, 8);
   }

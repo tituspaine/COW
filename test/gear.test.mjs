@@ -112,7 +112,7 @@ test('a flash depends on facing and cover, and a stim clears it and heals', () =
   frames(m, 1);
   assert.ok(b.blind > 1.2, 'facing ' + b.blind);
   assert.ok(a.blind > 0 && a.blind < b.blind * 0.5, 'looking away');
-  b.hp = 30;
+  Object.assign(b, { hp: 30, regen: 9 });
   press(m, b, { throw: true });
   frames(m, 12);
   assert.equal(b.blind, 0);

@@ -13,6 +13,7 @@ await build({
   bundle: true,
   format: 'esm',
   platform: 'neutral',
+  mainFields: ['module', 'main'],
   external: ['cloudflare:workers'],
   target: 'es2022',
   outfile: 'dist/worker.mjs',

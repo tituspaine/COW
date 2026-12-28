@@ -1,3 +1,6 @@
+import { Vector4 } from 'three';
+// One moving light shared by every surface: blasts, fire and muzzle flashes.
+export const burstLight = { value: new Vector4() };
 // Shared surface response for the static world. The photographs carry colour
 // only, so relief is taken from their fine contrast, then lit by the same sun
 // and the same sky photograph as the rest of the scene.
@@ -17,6 +20,7 @@ export const skies = {
 // c: lit colour. grainy: height source, 0-1. depth: relief strength in metres.
 // gloss: 0 dry and rough, 1 polished. shade: 0 in sun shadow, 1 in sunlight.
 export const relief = `
+ uniform vec4 burstLight;
  float faceNear;
  vec3 faceNormal(vec3 p){vec3 n=normalize(cross(dFdx(p),dFdy(p)));return dot(n,cameraPosition-p)<0.?-n:n;}
  vec3 bumped(vec3 p,vec3 n,float h,float depth){
@@ -39,6 +43,10 @@ export const relief = `
    float edge=pow(1.-clamp(-dot(v,b),0.,1.),5.);
    vec3 env=skyColor(r,mix(6.4,3.2,gloss));
    c=mix(c,env,(.018+.05*gloss+edge*(.1+.5*gloss)*(1.-.5*grainy)));
+   if(burstLight.w>0.){
+     vec3 to=burstLight.xyz-p;float d2=dot(to,to);
+     c+=(c*vec3(4.4,2.5,1.05)+vec3(.05,.026,.01))*burstLight.w*max(dot(b,to)*inversesqrt(d2+.001),.06)/(1.+d2*.13);
+   }
    float spark=pow(max(dot(r,key),0.),mix(14.,90.,gloss));
    return c+vec3(1.,.86,.66)*spark*shade*(.035+.42*gloss);
  }`;

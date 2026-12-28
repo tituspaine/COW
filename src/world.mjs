@@ -4,13 +4,15 @@ import { waterfront } from './waterfront.mjs';
 import { BUILDINGS, nearBuilding } from './interiors.mjs';
 import * as T from 'three';
 import { stats } from './armory.mjs';
-import { angle, clamp, MAPS, WEAPONS } from './sim.mjs';
+import { angle, clamp, matchMap, MAPS, WEAPONS } from './sim.mjs';
+import { createEffects } from './effects.mjs';
 import { createFinish, WEAPON_DEPTH } from './finish.mjs';
 import { terrain, preload } from './terrain.mjs';
 import { installEquipment, throwableGeometry } from './equipment.mjs';
 const V = T.Vector3;
 const damp = (a, b, s, t) => a + (b - a) * (1 - Math.exp(-s * t));
-const shotColor = new T.Color();
+const THROWN = ['smoke', 'frag', 'flash', 'fire'];
+const KICK = { ROOK: 0.058, ARK: 0.038, TERN: 0.068, WASP: 0.03, MAKO: 0.095, HERON: 0.1 };
 function release(root) {
   root?.traverse((o) => {
     if (o.isInstancedMesh) o.dispose();
@@ -197,14 +199,10 @@ export class World {
     if (this.mapName === name) {
       this.clearActors();
       this.ordnance({});
-      this.detonationAge = 1;
-      this.fireball.visible = false;
+      this.effects.clear();
       if (this.glove) this.glove.root.visible = false;
       for (const item of this.payloads) item.visible = false;
       this.drops([]);
-      this.scars.count = 0;
-      this.scar = 0;
-      this.particles.fill(0);
       this.tracers.fill(0);
       return;
     }
@@ -215,6 +213,7 @@ export class World {
     this.tags = null;
     this.dropList = [];
     this.mapName = name;
+    this.layout = matchMap(name);
     this.levelTextures = preload(name);
     const snow = name === 'meridian',
       scene = (this.scene = new T.Scene());
@@ -347,6 +346,7 @@ export class World {
     }
   }
   ordnance(s) {
+    this.effects?.hazards(s);
     this.smokeState = s.smokes || [];
     this.thrownState = s.projectiles || [];
     if (this.clouds) this.clouds.visible = !!this.smokeState.length;
@@ -377,7 +377,7 @@ export class World {
     for (const p of this.thrownState) {
       const pos = this.itemTracks.get(p.id);
       if (!pos) continue;
-      const m = this.payloads[p.kind === 'frag' ? 1 : 0];
+      const m = this.payloads[Math.max(0, THROWN.indexOf(p.kind))];
       if (m.count >= 24) continue;
       const r = this.itemPose;
       pos.x = damp(pos.x, p.x, 38, dt);
@@ -394,45 +394,13 @@ export class World {
       m.visible = m.count > 0;
       if (m.visible) m.instanceMatrix.needsUpdate = true;
     }
-    this.detonationAge += dt;
-    this.fireball.visible = this.detonationAge < 0.36;
-    if (this.fireball.visible) {
-      const age = this.detonationAge;
-      this.fireball.position.y += dt * 1.35;
-      this.fireball.scale.setScalar(0.87 + 4.7 * age);
-      this.fireball.material.opacity = (1 - age / 0.36) ** 2 * 0.92;
-    }
   }
   detonate(e, reduced) {
     if (!Number.isFinite(e.x + e.y + e.z)) return;
     const flash = this.floor.userData.interior?.flash;
     if (!reduced && flash) flash.set(e.x, e.y + 0.22, e.z, 1);
-    this.detonationAge = reduced ? 1 : 0;
-    this.fireball.position.set(e.x, e.y + 0.21, e.z);
-    const pieces = reduced ? 8 : 52;
-    for (let j = 0; j < pieces; j++) {
-      const k = (this.pi++ % 112) * 10,
-        angle = j * 2.4;
-      const glint = j % 3 === 0 && !reduced,
-        speed = (glint ? 11 : 5) * (0.5 + Math.random());
-      this.particles.set(
-        [
-          e.x,
-          e.y + 0.09,
-          e.z,
-          Math.sin(angle) * speed,
-          Math.random() * (glint ? 8 : 4) + 1,
-          Math.cos(angle) * speed,
-          glint ? 1 : 0.33,
-          glint ? 0.68 : 0.29,
-          glint ? 0.23 : 0.26,
-          0.26 + Math.random() * 0.46,
-        ],
-        k,
-      );
-    }
+    this.effects.explode(e.x, e.y, e.z, this.camera.position, this.layout, e.kind === 'mine', reduced);
   }
-
   drops(list = []) {
     this.dropList = list;
     if (!this.tags && list.length) {
@@ -453,7 +421,7 @@ export class World {
   zoneState(zone) {
     if (!zone) return;
     if (zone.shutters && this.mapName === 'crossing') {
-      if (this.previousStage > (zone.phase ?? zone.leg)) this.scar = this.scars.count = 0;
+      if (this.previousStage > (zone.phase ?? zone.leg)) this.effects.clear();
       this.previousStage = zone.phase ?? zone.leg;
       this.powerOff = zone.powerOff || 0;
       this.floor.userData.crossing.sync(zone, this.rule === 'district');
@@ -484,8 +452,9 @@ export class World {
     this.itemTracks = new Map();
     this.smokeState = [];
     this.thrownState = [];
-    this.payloads = [true, false].map((smoke) => {
-      const geo = throwableGeometry(smoke);
+    this.effects = createEffects(this.scene, this.mapName === 'meridian' ? 'snow' : 'rain');
+    this.payloads = THROWN.map((kind) => {
+      const geo = throwableGeometry(kind);
       delete geo.userData.equipmentShared;
       const mesh = new T.InstancedMesh(
         geo,
@@ -498,58 +467,9 @@ export class World {
       this.scene.add(mesh);
       return mesh;
     });
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 128;
-    const ctx = canvas.getContext('2d'),
-      glow = ctx.createRadialGradient(64, 64, 1, 64, 64, 64);
-    glow.addColorStop(0, '#ffffee');
-    glow.addColorStop(0.17, '#ffe394f0');
-    glow.addColorStop(0.53, '#ff7736a6');
-    glow.addColorStop(1, '#b7360000');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, 128, 128);
-    const material = new T.SpriteMaterial({
-      map: new T.CanvasTexture(canvas),
-      transparent: true,
-      blending: T.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    material.userData.disposableTexture = true;
-    this.fireball = new T.Sprite(material);
-    this.fireball.visible = false;
-    this.detonationAge = 1;
-    this.scene.add(this.fireball);
-
-    // Static impact marks use a single bounded instanced draw per level.
-    this.scar = 0;
-    this.scars = new T.InstancedMesh(
-      new T.IcosahedronGeometry(0.043, 0),
-      new T.MeshBasicMaterial({ color: 0x241f1b, toneMapped: false }),
-      88,
-    );
-    this.scars.count = 0;
-    this.scars.frustumCulled = false;
-    this.scene.add(this.scars);
-    this.scarPose = new T.Object3D();
-    this.particles = new Float32Array(112 * 10);
     this.tracers = new Float32Array(14 * 7);
-    this.pi = this.ti = 0;
-    let geo = new T.BufferGeometry();
-    geo.setAttribute('position', new T.BufferAttribute(new Float32Array(112 * 3), 3));
-    geo.setAttribute('color', new T.BufferAttribute(new Float32Array(112 * 4), 4));
-    this.sparks = new T.Points(
-      geo,
-      new T.ShaderMaterial({
-        transparent: true,
-        depthWrite: false,
-        vertexShader: `attribute vec4 color;varying vec4 c;void main(){c=color;vec4 p=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*p;gl_PointSize=clamp(42./-p.z,1.5,20.);}`,
-        fragmentShader: `varying vec4 c;void main(){gl_FragColor=vec4(c.rgb,c.a*max(0.,1.-length(gl_PointCoord-.5)*2.));}`,
-      }),
-    );
-    this.sparks.frustumCulled = false;
-    this.scene.add(this.sparks);
-    geo = new T.BufferGeometry();
+    this.ti = 0;
+    const geo = new T.BufferGeometry();
     geo.setAttribute('position', new T.BufferAttribute(new Float32Array(14 * 6), 3));
     this.trails = new T.LineSegments(
       geo,
@@ -559,18 +479,28 @@ export class World {
     this.scene.add(this.trails);
   }
   pop(id, reduced) {
-    this.kick = Math.min(
-      0.094,
-      this.kick + (id === 'ROOK' ? 0.058 : id === 'ARK' ? 0.038 : id === 'TERN' ? 0.068 : 0.048),
-    );
+    this.kick = Math.min(0.105, this.kick + (KICK[id] || 0.048));
     this.flash = reduced ? 0 : 0.041;
   }
   applyEvent(e, me, reduced, feedback = true) {
+    const fx = this.effects;
     if (e.type === 'blast') return this.detonate(e, reduced);
+    if (e.type === 'ignite' && !reduced) return fx.light(e.x, e.y + 0.5, e.z, 1.1, 6);
+    if (e.type === 'douse') return fx.steam(e.x, e.y, e.z);
+    if (e.type === 'disarm') return fx.spark(e.x, e.y, e.z);
+    if (e.type === 'flash') {
+      fx.emit(2, e.x, e.y + 0.1, e.z, { from: 1.4, to: 4.4, life: 0.16, r: 1, g: 1, b: 1, a: reduced ? 0.15 : 1 });
+      fx.emit(1, e.x, e.y + 0.2, e.z, { vy: 0.4, from: 0.4, to: 1.8, life: 1.4, r: 0.8, g: 0.82, b: 0.84, a: 0.5 });
+      if (!reduced) fx.light(e.x, e.y + 0.3, e.z, 2, 14);
+      return;
+    }
     if (e.type === 'throw' && e.id === me) this.throwKind = e.kind;
     if (e.type === 'break' && !reduced) this.floor.userData.interior?.hit(e);
-    if (e.type !== 'shot') return;
-    if (e.id === me && feedback) this.pop(e.weapon, reduced);
+    if (e.type !== 'shot' && e.type !== 'pellet') return;
+    const pellet = e.type === 'pellet';
+    if (!pellet && e.id === me && feedback) this.pop(e.weapon, reduced);
+    if (!pellet && !reduced && e.id !== me)
+      fx.light(e.x - Math.sin(e.yaw) * 0.7, (e.y ?? 1.5) - 0.1, e.z - Math.cos(e.yaw) * 0.7, 0.5, 26);
     let dx = -Math.sin(e.yaw),
       dz = -Math.cos(e.yaw),
       dy = Math.tan(e.pitch),
@@ -590,66 +520,16 @@ export class World {
       if (distance < 16 && glow && glow.w < 0.81)
         glow.set(e.x + dx * 0.5, h + dy * 0.5, e.z + dz * 0.5, 0.77);
     }
-    if (e.surface === 'air') return;
-    if (!e.hit && (e.surface === 'wall' || e.surface === 'ground') && Number.isFinite(x + y + z)) {
-      const m = this.scarPose;
-      m.position.set(x - dx * 0.012, y - dy * 0.012, z - dz * 0.012);
-      m.scale.set(1, e.surface === 'ground' ? 0.24 : 0.88, 1);
-      m.rotation.y = Math.random() * 6;
-      m.updateMatrix();
-      this.scars.setMatrixAt(this.scar++ % 88, m.matrix);
-      this.scars.count = Math.min(this.scar, 88);
-      this.scars.instanceMatrix.needsUpdate = true;
-    }
-    for (let i = 0; i < (reduced ? 2 : e.surface === 'cabinet' ? 18 : e.hit ? 10 : 7); i++) {
-      const c =
-        e.hit && !reduced
-          ? 0x93211b
-          : e.surface === 'cabinet' && !reduced
-            ? i % 2
-              ? 0x8aeaff
-              : 0xffd75e
-            : i < 3 && !reduced
-              ? 0xffc86f
-              : 0xbfb6a3;
-      const k = (this.pi++ % 112) * 10;
-      this.particles.set(
-        [
-          x - dx * 0.12,
-          y,
-          z - dz * 0.12,
-          (Math.random() - 0.5) * 2.8 - dx * 0.5,
-          Math.random() * 2.4,
-          (Math.random() - 0.5) * 2.8 - dz * 0.5,
-          (c >> 16) / 255,
-          ((c >> 8) & 255) / 255,
-          (c & 255) / 255,
-          0.3 + Math.random() * 0.15,
-        ],
-        k,
-      );
-    }
+    if (e.surface === 'air' || !Number.isFinite(x + y + z)) return;
+    if (e.hit) return fx.wound(x, y, z, dx, dz, reduced);
+    if (e.surface === 'cabinet' && !reduced) fx.spark(x - dx * 0.1, y, z - dz * 0.1);
+    const n = Math.hypot(1, dy);
+    fx.impact(x, y, z, dx / n, dy / n, dz / n, e.surface, this.layout, reduced, pellet);
   }
   stepEffects(dt) {
-    const a = this.sparks.geometry.attributes,
-      ps = this.particles;
-    let n = 0;
-    for (let k = 0; k < ps.length; k += 10)
-      if (ps[k + 9] > 0) {
-        ps[k + 4] -= dt * 7;
-        ps[k + 9] -= dt;
-        for (let i = 0; i < 3; i++) ps[k + i] += dt * ps[k + i + 3];
-        a.position.setXYZ(n, ps[k], ps[k + 1], ps[k + 2]);
-        a.color.setXYZW(n++, ps[k + 6], ps[k + 7], ps[k + 8], Math.min(1, ps[k + 9] * 4));
-      }
-    this.sparks.visible = n > 0;
-    if (n) {
-      a.position.needsUpdate = a.color.needsUpdate = true;
-      this.sparks.geometry.setDrawRange(0, n);
-    }
     let b = this.trails.geometry.attributes.position,
-      p = this.tracers;
-    n = 0;
+      p = this.tracers,
+      n = 0;
     for (let k = 0; k < p.length; k += 7)
       if (p[k + 6] > 0) {
         b.setXYZ(n++, p[k], p[k + 1], p[k + 2]);
@@ -735,10 +615,11 @@ export class World {
       12,
       dt,
     );
+    const jolt = reduced ? 0 : this.effects.shake() ** 2;
     cam.rotation.set(
-      inp.pitch - this.death * 0.13,
-      inp.yaw,
-      this.roll + this.death * (reduced ? 0 : 0.43),
+      inp.pitch - this.death * 0.13 + jolt * 0.045 * Math.sin(t * 61),
+      inp.yaw + jolt * 0.04 * Math.sin(t * 53 + 1),
+      this.roll + jolt * 0.05 * Math.sin(t * 47 + 2) + this.death * (reduced ? 0 : 0.43),
       'YXZ',
     );
     let fov = damp(
@@ -746,7 +627,7 @@ export class World {
       70 -
         this.aimBlend *
           gun.zoom *
-          (me.weapon === 'TERN' ? 39 : me.weapon === 'ROOK' ? 11 : me.weapon === 'ARK' ? 16 : 23) +
+          (WEAPONS[me.weapon].fov || 23) +
         (me.sprint && !reduced ? 5 : 0),
       15,
       dt,
@@ -806,6 +687,7 @@ export class World {
     }
     this.moveOrdnance(dt, t, reduced);
     this.stepEffects(dt);
+    this.effects.step(dt, t, cam.position, reduced);
     cam.updateMatrixWorld();
     this.poseVolume.setFromProjectionMatrix(
       this.viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),

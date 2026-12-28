@@ -144,7 +144,9 @@ const SEARCH_TIME = 90,
   DEFUSE_TIME = 4;
 const cityCampaign = (rule) => rule === 'crossing' || rule === 'district';
 const roundTime = (name, rule) =>
-  rule === 'sabotage'
+  rule === 'range'
+    ? 3600
+    : rule === 'sabotage'
     ? SEARCH_TIME
     : rule === 'frontline'
       ? 300
@@ -697,7 +699,9 @@ export function createMatch(
     aiSerial: 0,
     locked: false,
     rule:
-      rule === 'sabotage' || rule === 'frontline'
+      rule === 'range'
+        ? 'range'
+        : rule === 'sabotage' || rule === 'frontline'
         ? rule
         : mapName === 'crossing'
           ? district
@@ -898,6 +902,12 @@ function respawn(m, p) {
     shotSeq: 0,
     held: p.held || 0,
   });
+  if (m.rule === 'range') {
+    p.slot ??= m.rangeSlots = (m.rangeSlots ?? -1) + 1;
+    if (!p.bot) p.slot = -1;
+    const [x, z] = p.bot ? RANGE.targets[p.slot % RANGE.targets.length] : [RANGE.x, RANGE.z];
+    Object.assign(p, { x, z, yaw: p.bot ? Math.PI : 0, protect: 0 });
+  }
   restRecoil(p);
   if (p.bot)
     p.mind = {
@@ -1325,7 +1335,31 @@ function botThrow(m, p, brain, d, dt) {
   if (p.frags && lethal !== 'mine') p.intent = { frag: true };
   else if (p.grenades && tactical === 'flash') p.intent = { throw: true };
 }
+// Firing range: a clear lane in Harbor Nine with five static and two moving
+// targets at marked distances.
+export const RANGE = { x: -29, z: 37, targets: [[-31, 30], [-27.6, 25], [-30.4, 19], [-28, 12], [-29.4, 4], [-29, 22, 1], [-29, 9, 1]] };
+function rangeStep(m, p, dt) {
+  if (p.bot) {
+    const [x, z, moving] = RANGE.targets[p.slot % RANGE.targets.length];
+    const goal = x + (moving ? 1.7 * Math.sin(m.tick * TICK * 1.1 + z) : 0);
+    p.vx = moving ? (goal - p.x) / dt : 0;
+    if (Math.abs(p.vx) > 4) p.vx = 0;
+    Object.assign(p, { x: goal, y: 0, z, vz: 0, yaw: Math.PI, pitch: 0, protect: 0, regen: 0 });
+    if (p.hp <= 0 && p.dead > 1.1) p.dead = 1.1;
+  } else {
+    p.restock = (p.restock || 0) + dt;
+    if (p.restock > 4) {
+      p.restock = 0;
+      const n = 1 + (readGear(p.gear).perk === 'belt');
+      p.frags = p.grenades = n;
+    }
+    // Stay behind the line. Everything past it is the target area.
+    if (p.z < 32.5) p.z = 32.5;
+    if (Math.abs(p.x + 29) > 6) p.x = -29 + Math.sign(p.x + 29) * 6;
+  }
+}
 function botInput(m, p, map, dt) {
+  if (m.rule === 'range') return sanitizeInput({ yaw: Math.PI });
   const brain = p.mind,
     level = p.profile;
   brain.scan -= dt;
@@ -2433,6 +2467,7 @@ export function advance(m, dt = TICK) {
       });
       if (p.history.length > ticks(MAX_REWIND) + 1) p.history.shift();
     }
+    if (m.rule === 'range') rangeStep(m, p, dt);
     p.protect = Math.max(0, p.protect - dt);
     if (p.blind) p.blind = Math.max(0, p.blind - dt);
     p.recoil *= Math.exp(-dt * 5);
@@ -2528,6 +2563,7 @@ export function advance(m, dt = TICK) {
     sabotage(m, dt);
     return;
   }
+  if (m.rule === 'range') return;
   if (m.rule === 'control' || cityCampaign(m.rule) || m.rule === 'patrol') zoneControl(m, dt);
   if (m.rule === 'confirmed') collectDrops(m, dt, map);
   if (

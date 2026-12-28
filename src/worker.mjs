@@ -1,4 +1,6 @@
 import { matchClock } from './clock.mjs';
+import { cleanName, tidy } from './manners.mjs';
+import { createLounge, publicId } from './lounge-room.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import {
   VERSION,
@@ -60,6 +62,16 @@ export default {
       const id = await deviceId(r.headers.get('x-cow-device'));
       return env.MATCH.getByName(STANDINGS).fetch('https://internal/standings', { headers: { 'x-id': id } });
     }
+    if (u.pathname === '/api/lounge') {
+      if (r.method !== 'GET' || r.headers.get('Upgrade')?.toLowerCase() !== 'websocket')
+        return json({ error: 'WebSocket required' }, 426);
+      if (!sameOrigin(r)) return json({ error: 'Origin refused' }, 403);
+      if (env.JOIN_LIMIT) {
+        const key = 'lounge:' + (r.headers.get('CF-Connecting-IP') || 'unknown');
+        if (!(await env.JOIN_LIMIT.limit({ key })).success) return json({ error: 'Try again shortly' }, 429);
+      }
+      return env.MATCH.getByName('world:v1').fetch('https://internal/lounge', { headers: { Upgrade: 'websocket' } });
+    }
     if (u.pathname === '/api/match') {
       if (r.method !== 'GET' || r.headers.get('Upgrade')?.toLowerCase() !== 'websocket')
         return json({ error: 'WebSocket required' }, 426);
@@ -67,21 +79,8 @@ export default {
       const room = u.searchParams.get('room') || 'PUBLIC',
         map = u.searchParams.get('map') || 'harbor',
         rule = u.searchParams.get('rule') || 'engagement';
-      const compatible =
-        map === 'crossing'
-          ? ['crossing', 'district', 'sabotage', 'frontline'].includes(rule)
-          : [
-              'engagement',
-              'control',
-              'confirmed',
-              'arsenal',
-              'precision',
-              'patrol',
-              'sabotage',
-              'frontline',
-            ].includes(rule);
-      if (!/^[A-Z0-9]{4,10}$/.test(room) || !validKey(MAPS, map) || !compatible)
-        return json({ error: 'Invalid room' }, 400);
+      const compatible = validPairing(map, rule);
+      if (!/^[A-Z0-9]{4,10}$/.test(room) || !compatible) return json({ error: 'Invalid room' }, 400);
       if (env.JOIN_LIMIT) {
         const check = await env.JOIN_LIMIT.limit({ key: r.headers.get('CF-Connecting-IP') || 'unknown' });
         if (!check.success) return json({ error: 'Connection limit. Try again in a minute.' }, 429);
@@ -162,6 +161,12 @@ const notice = (message) => ({ type: 'chat-error', message });
 // before any socket opens, and the next numbered match is tried. A client that
 // already holds a seat names its match so a dropped connection finds it again.
 const PUBLIC_MATCHES = 40;
+function validPairing(map, rule) {
+  if (!validKey(MAPS, map)) return false;
+  return map === 'crossing'
+    ? ['crossing', 'district', 'sabotage', 'frontline'].includes(rule)
+    : ['engagement', 'control', 'confirmed', 'arsenal', 'precision', 'patrol', 'sabotage', 'frontline'].includes(rule);
+}
 async function joinPublic(env, request, key, wanted) {
   const match = (n) => {
     const headers = new Headers(request.headers);
@@ -190,6 +195,7 @@ export class MatchRoom extends DurableObject {
     // Only MatchRoom calls this internal endpoint. The public Worker never
     // routes /world here, nor does it forward client headers to this room.
     if (url.pathname === '/world') return this.worldSocket(r);
+    if (url.pathname === '/lounge') return this.lounge().accept(r);
     if (url.pathname === '/standings') return this.standings(r.headers.get('x-id'));
     if (url.pathname === '/record' && r.method === 'POST') return this.record(await r.json());
     const district = url.searchParams.get('rule') === 'district';
@@ -251,6 +257,30 @@ export class MatchRoom extends DurableObject {
     }
     return new Response(null, { status: 101, webSocket: client });
   }
+  lounge() {
+    return (this.lobby ??= createLounge(this.ctx, {
+      cleanText,
+      cleanName,
+      validRoom: (room, map, rule) =>
+        typeof room === 'string' && /^[A-Z0-9]{4,10}$/.test(room) && room !== 'PUBLIC' && validPairing(map, rule),
+      worldPeers: (packet) => {
+        for (const peer of this.connections.values()) if (!(peer.server.bufferedAmount > 16384)) this.send(peer, packet);
+      },
+    }));
+  }
+  // Only lobby sockets hibernate, so only they arrive through these handlers.
+  webSocketMessage(ws, data) {
+    return this.lounge().message(ws, data);
+  }
+  webSocketClose(ws, code) {
+    try {
+      ws.close(code === 1005 || code === 1006 ? 1000 : code);
+    } catch {}
+    this.lounge().close(ws);
+  }
+  webSocketError(ws) {
+    this.lounge().close(ws);
+  }
   // Seats already taken, plus sockets that are about to claim one.
   occupied() {
     let count = this.seats.size;
@@ -292,7 +322,8 @@ export class MatchRoom extends DurableObject {
       const time = Date.now();
       if (!consume(quota, time, 2, 4000) || !consume(this.worldQuota, time, 8, 350))
         return this.send(peer, notice('World chat is busy. Try again in a few seconds.'));
-      const packet = JSON.stringify({ type: 'chat', channel: 'world', from: id, name, text });
+      const packet = JSON.stringify({ type: 'chat', channel: 'world', from: id, name, text: tidy(text) });
+      this.lounge().relay(packet);
       for (const receiver of this.connections.values())
         if (!(receiver.server.bufferedAmount > 16384)) this.send(receiver, packet);
     });
@@ -330,11 +361,7 @@ export class MatchRoom extends DurableObject {
     try {
       // Only this pseudonym, the callsign, and the text reach the shared
       // channel. The browser credential never enters storage or another room.
-      const hash = await crypto.subtle.digest(
-        'SHA-256',
-        new TextEncoder().encode('cow-world-v1/' + x.credential),
-      );
-      const id = Array.from(new Uint8Array(hash, 0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
+      const id = await publicId(x.credential);
       if (!active()) return;
       const response = await this.env.MATCH.getByName('world:v1').fetch('https://internal/world', {
         headers: { Upgrade: 'websocket', 'x-player': id, 'x-name': encodeURIComponent(p.name) },
@@ -383,7 +410,7 @@ export class MatchRoom extends DurableObject {
       }
       return this.send(peer, notice('Join World to send a public message.'));
     }
-    const packet = { type: 'chat', channel, from: peer.id, name: p.name, text };
+    const packet = { type: 'chat', channel, from: peer.id, name: p.name, text: channel === 'direct' ? text : tidy(text) };
     let count = 0;
     for (const other of this.connections.values()) {
       if (
@@ -549,11 +576,7 @@ export class MatchRoom extends DurableObject {
         this.remove(peer, true, 4002, 'Match full');
         return;
       }
-      const name =
-        (typeof x.name === 'string' ? x.name : '')
-          .replace(/[^\p{L}\p{N} _.-]/gu, '')
-          .trim()
-          .slice(0, 18) || 'Operator';
+      const name = cleanName(x.name);
       const player = addPlayer(
         this.match,
         peer.id,

@@ -126,7 +126,7 @@ export function createTransport({
   function connect() {
     if (!options || ws) return;
     clearTimeout(retry);
-    const { map, rule, name, weapon, room, builds } = options;
+    const { map, rule, name, weapon, room, builds, gear } = options;
     const url = new URL('/api/match', location.href);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     url.search = new URLSearchParams({ map, rule, room, ...(shard && token ? { shard } : {}) });
@@ -156,6 +156,7 @@ export function createTransport({
             name,
             weapon,
             builds,
+            gear,
             codec: 'patch1',
             device: room === 'PUBLIC' && !pairTest ? rankToken() : undefined,
             resume: token,

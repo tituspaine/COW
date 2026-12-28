@@ -1,4 +1,4 @@
-import { createMatch, addPlayer, syncBots, advanceFrame, applyInput, snapshot, NET } from './sim.mjs';
+import { createMatch, addPlayer, syncBots, advanceFrame, applyInput, snapshot, NET, RANGE } from './sim.mjs';
 let match = null,
   timer = null,
   paused = false,
@@ -22,8 +22,8 @@ self.onmessage = ({ data: m }) => {
     clearInterval(timer);
     match = createMatch(
       m.map,
-      m.solo === true ? 'solo' : 'offline',
-      m.stress && m.rule === 'district' ? 23 : 5,
+      m.solo === true || m.rule === 'range' ? 'solo' : 'offline',
+      m.rule === 'range' ? RANGE.targets.length : m.stress && m.rule === 'district' ? 23 : 5,
       m.rule,
       m.difficulty,
     );

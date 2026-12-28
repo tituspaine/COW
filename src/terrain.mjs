@@ -1,5 +1,5 @@
 import { foliage } from './foliage.mjs';
-import { wear, relief, skies, skyLookup } from './surface.mjs';
+import { burstLight, wear, relief, skies, skyLookup } from './surface.mjs';
 import { landmarks, serviceTracks } from './landmarks.mjs';
 import { horizon } from './horizon.mjs';
 import { dressStreet } from './street.mjs';
@@ -228,6 +228,7 @@ function ground(scene, snow, map, sky, hue) {
       grain: { value: photo(snow ? 'snow_02' : 'concrete_wall_007') },
       lightmap: { value: paintMap(map.blocks, snow, map === MAPS.crossing) },
       hazeColor: hue,
+      burstLight,
       skyMap: { value: sky },
       env: { value: sky },
       mirror: { value: null },
@@ -756,6 +757,7 @@ export function terrain(scene, name) {
                   : null,
         },
         hazeColor: hue,
+        burstLight,
         skyMap: { value: sky },
         detailMap: { value: photo('concrete_wall_007') },
       },

@@ -71,6 +71,7 @@ test('server combat reaches SQLite standings exactly once, survives restart, exc
     stdin: { contents: fixture, resolveDir: process.cwd() },
     format: 'esm',
     platform: 'neutral',
+    mainFields: ['module', 'main'],
     bundle: true,
     write: false,
     external: ['cloudflare:workers'],

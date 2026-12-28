@@ -16,6 +16,7 @@ before(async () => {
     write: false,
     format: 'esm',
     platform: 'neutral',
+    mainFields: ['module', 'main'],
     external: ['cloudflare:workers'],
     target: 'es2022',
   });
