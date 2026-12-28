@@ -30,15 +30,24 @@ const until = async (test, what) => {
   }
 };
 async function lobby() {
+  const room = 'CK' + Math.floor(1e5 + Math.random() * 9e5);
   const t = performance.now(),
     a = await lounge('Check A'),
     b = await lounge('Check B');
   say('Lobby: connected in ' + Math.round(performance.now() - t) + ' ms');
   a.send({ type: 'dm', to: b.id, text: 'check' });
   await until(() => b.log.some((m) => m.type === 'dm'), 'Private message');
-  a.send({ type: 'invite', to: b.id, room: 'CHECK1', map: 'crossing', rule: 'district' });
+  a.send({ type: 'invite', to: b.id, room, map: 'crossing', rule: 'district' });
   await until(() => b.log.some((m) => m.type === 'invite'), 'Invite');
   say('Private message and invite: delivered');
+  a.send({ type: 'party-open', room, map: 'crossing', rule: 'district' });
+  await until(() => a.log.some((m) => m.type === 'party'), 'Private lobby');
+  b.send({ type: 'party-join', room });
+  await until(() => a.log.some((m) => m.type === 'party' && m.members.length === 2), 'Friend in the lobby');
+  if (b.log.some((m) => m.type === 'party-start')) throw Error('Joining started a match');
+  a.send({ type: 'party-start' });
+  await until(() => b.log.some((m) => m.type === 'party-start'), 'Host start');
+  say('Private lobby: friend waits, host starts');
   a.ws.close();
   b.ws.close();
 }

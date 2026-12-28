@@ -1,6 +1,6 @@
 # COW Mobile
 
-[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.11.0
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.11.1
 
 An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The game shell installs first. Each map is saved for offline practice the first time you play it.
 

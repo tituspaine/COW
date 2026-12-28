@@ -29,6 +29,104 @@ export function createLounge(ctx, { cleanText, cleanName, validRoom, worldPeers 
     for (const ws of online()) if (read(ws).watch?.includes(uid)) send(ws, { type: 'presence', ...state });
   }
   const count = () => new Set(online().map((ws) => read(ws).uid)).size;
+  // A private lobby is the set of sockets that carry the same room code. The
+  // earliest member hosts. Everything lives in attachments, like the rest.
+  const crew = (room, gone) =>
+    online()
+      .filter((ws) => ws !== gone && read(ws).party?.room === room)
+      .sort((a, b) => read(a).party.at - read(b).party.at);
+  const roomFor = (rule) => (rule === 'district' ? 24 : 10);
+  function tell(room, gone) {
+    const list = crew(room, gone);
+    if (!list.length) return;
+    const all = list.map(read),
+      { map, rule } = all[0].party;
+    const packet = JSON.stringify({
+      type: 'party',
+      room,
+      map,
+      rule,
+      host: all[0].uid,
+      live: all.some((v) => v.status === 'match'),
+      members: all.map((v) => ({ id: v.uid, name: v.name, side: v.party.side, ready: v.party.ready, status: v.status })),
+    });
+    for (const ws of list) send(ws, packet);
+  }
+  function quit(ws, v) {
+    const room = v.party?.room;
+    if (!room) return;
+    delete v.party;
+    ws.serializeAttachment(v);
+    tell(room);
+  }
+  function enter(ws, v, x, create) {
+    if (typeof x.room !== 'string') return;
+    let list = crew(x.room);
+    if (!list.length && (!create || !validRoom(x.room, x.map, x.rule)))
+      return send(ws, { type: 'party-closed', text: 'That lobby has closed. Ask for a new invite.' });
+    if (v.party && v.party.room !== x.room) quit(ws, v);
+    if (v.party) return tell(x.room);
+    // A phone that reconnects takes over its own old place, host included.
+    let place;
+    for (const old of list) {
+      const o = read(old);
+      if (o.uid !== v.uid) continue;
+      place ??= o.party;
+      delete o.party;
+      old.serializeAttachment(o);
+      list = list.filter((s) => s !== old);
+      send(old, { type: 'party-closed', text: 'You opened this lobby somewhere else.' });
+    }
+    const set = place || (list.length ? read(list[0]).party : x),
+      half = roomFor(set.rule) / 2,
+      sides = [0, 0];
+    for (const s of list) sides[read(s).party.side]++;
+    if (list.length >= 2 * half) return send(ws, { type: 'party-closed', text: 'That lobby is full.' });
+    // Friends start on the same side. Anyone can switch.
+    v.party = place || { room: x.room, map: set.map, rule: set.rule, at: Date.now(), side: +(sides[0] >= half), ready: false };
+    ws.serializeAttachment(v);
+    tell(x.room);
+  }
+  function party(ws, v, x) {
+    if (x.type === 'party-open' || x.type === 'party-join') return enter(ws, v, x, x.type === 'party-open');
+    if (x.type === 'party-leave') return quit(ws, v);
+    if (!v.party) return;
+    const { room } = v.party,
+      list = crew(room),
+      host = list[0] === ws,
+      live = list.some((s) => read(s).status === 'match');
+    if (x.type === 'party-ready') v.party.ready = x.ready === true;
+    else if (x.type === 'party-side') {
+      if (x.side !== 0 && x.side !== 1) return;
+      if (list.filter((s) => s !== ws && read(s).party.side === x.side).length >= roomFor(v.party.rule) / 2) return;
+      v.party.side = x.side;
+    } else if (x.type === 'party-set') {
+      if (!host || live || !validRoom(room, x.map, x.rule) || list.length > roomFor(x.rule)) return tell(room);
+      for (const s of list) {
+        const o = s === ws ? v : read(s);
+        Object.assign(o.party, { map: x.map, rule: x.rule, ready: false });
+        s.serializeAttachment(o);
+      }
+      return tell(room);
+    } else if (x.type === 'party-kick') {
+      const target = host && list.find((s) => s !== ws && read(s).uid === x.id);
+      if (!target) return;
+      quit(target, read(target));
+      return send(target, { type: 'party-closed', text: 'The host removed you from the lobby.' });
+    } else if (x.type === 'party-start') {
+      if (!host && !live) return;
+      // Once a match runs, the button only brings its own player in.
+      for (const s of live ? [ws] : list) {
+        const o = s === ws ? v : read(s);
+        o.party.ready = false;
+        s.serializeAttachment(o);
+        send(s, { type: 'party-start', room, map: o.party.map, rule: o.party.rule, side: o.party.side });
+      }
+      return;
+    } else return;
+    ws.serializeAttachment(v);
+    tell(room);
+  }
   function accept(request) {
     if (sockets().length >= LIMIT) return new Response('Lobby full', { status: 503 });
     const [client, server] = Object.values(new WebSocketPair());
@@ -79,8 +177,18 @@ export function createLounge(ctx, { cleanText, cleanName, validRoom, worldPeers 
       const name = x.name === undefined ? v.name : cleanName(x.name);
       if (name === v.name && x.status === v.status) return;
       Object.assign(v, { status: x.status, name });
+      if (v.party) {
+        ws.serializeAttachment(v);
+        tell(v.party.room);
+      }
       if (!spend(ws, v, 0.5)) return;
       return announce(v.uid);
+    }
+    if (typeof x.type === 'string' && x.type.startsWith('party-')) {
+      // Leaving and starting always work. The rest share the flood limit.
+      if (!spend(ws, v, 0.3) && !['party-leave', 'party-start'].includes(x.type))
+        return send(ws, { type: 'notice', text: 'Slow down. Try again in a few seconds.' });
+      return party(ws, v, x);
     }
     if (!spend(ws, v)) return send(ws, { type: 'notice', text: 'Slow down. Try again in a few seconds.' });
     if (x.type === 'say') {
@@ -114,8 +222,9 @@ export function createLounge(ctx, { cleanText, cleanName, validRoom, worldPeers 
     }
   }
   function close(ws) {
-    const { uid } = read(ws);
+    const { uid, party: held } = read(ws);
     if (uid) announce(uid, ws);
+    if (held) tell(held.room, ws);
   }
   return { accept, message, close, relay: (packet) => online().forEach((ws) => send(ws, packet)) };
 }

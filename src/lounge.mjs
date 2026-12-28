@@ -26,7 +26,7 @@ const save = (k, v) => {
   } catch {}
 };
 const code = (id) => id.slice(0, 8).toUpperCase();
-export function createLounge({ name, room, join, playing }) {
+export function createLounge({ name, room, join, playing, onParty, onStart }) {
   let ws = null,
     me = null,
     online = 0,
@@ -36,7 +36,8 @@ export function createLounge({ name, room, join, playing }) {
     timer = 0,
     ping = 0,
     status = 'lobby',
-    wanted = false;
+    crew = null,
+    want = null;
   // Same credential as in-match World chat, so one person has one identity.
   let key;
   try {
@@ -80,6 +81,7 @@ export function createLounge({ name, room, join, playing }) {
     s.onclose = () => {
       if (s !== ws) return;
       ws = me = null;
+      if (crew) onParty(crew, null);
       for (const f of friends.values()) f.status = 'offline';
       render();
       timer = setTimeout(connect, Math.min(60000, 1500 * 2 ** tries++) + Math.random() * 800);
@@ -93,6 +95,8 @@ export function createLounge({ name, room, join, playing }) {
       tries = 0;
       watch();
       if (status !== 'lobby') send({ type: 'status', status });
+      // A dropped connection returns to the same lobby.
+      if (want) send(want);
     } else if (m.type === 'friends') {
       online = m.online;
       for (const f of m.list) if (friends.has(f.id)) Object.assign(friends.get(f.id), f);
@@ -128,7 +132,16 @@ export function createLounge({ name, room, join, playing }) {
       watch();
       if (m.type === 'accept') toast(m.name + ' is now a friend', []);
     } else if (m.type === 'invite') {
-      toast(m.name + ' invites you to a private match', [['Join', () => join(m)]], 20000);
+      toast(m.name + ' invites you to a private lobby', [['Join lobby', () => join(m)]], 45000);
+    } else if (m.type === 'party') {
+      crew = m;
+      want = { type: 'party-open', room: m.room, map: m.map, rule: m.rule };
+      onParty(crew, me.id);
+    } else if (m.type === 'party-closed') {
+      crew = want = null;
+      onParty(null, null, m.text);
+    } else if (m.type === 'party-start') {
+      onStart(m);
     } else if (m.type === 'notice') {
       notice = m.text;
       setTimeout(() => {
@@ -146,9 +159,16 @@ export function createLounge({ name, room, join, playing }) {
   }
   function invite(id) {
     const r = room();
-    if (send({ type: 'invite', to: id, ...r })) notice = 'Room ' + r.room + ' is set. Tap Join room when you are ready.';
+    openParty(r);
+    if (send({ type: 'invite', to: id, ...r })) notice = 'Lobby ' + r.room + ' is open. They appear in it as soon as they accept.';
     render();
   }
+  function enterParty(type, r) {
+    if (crew?.room === r.room) return;
+    want = { type, room: r.room, map: r.map, rule: r.rule };
+    if (!send(want)) connect();
+  }
+  const openParty = (r) => enterParty('party-open', r);
   function block(id, who) {
     blocked.add(id);
     save('blocked', [...blocked].slice(-200));
@@ -322,9 +342,22 @@ export function createLounge({ name, room, join, playing }) {
     if (ws?.readyState === 1 && !document.hidden) ws.send('ping');
   }, 30000);
   addEventListener('online', connect);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && me === null && timer) connect();
+  });
   return {
     // Adults only: connect once the age gate has been passed.
     begin: connect,
+    openParty,
+    joinParty: (r) => enterParty('party-join', r),
+    party: () => crew,
+    tellParty: (type, extra) => send({ type: 'party-' + type, ...extra }),
+    leaveParty() {
+      send({ type: 'party-leave' });
+      crew = want = null;
+      onParty(null, null);
+    },
+    friends: () => ((tab = 'people'), (open = null), show(true)),
     status(next) {
       status = next;
       send({ type: 'status', status: next, name: name() });

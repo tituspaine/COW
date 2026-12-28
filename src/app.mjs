@@ -278,6 +278,7 @@ function menuChange() {
           : 'Code room · Room voice · Regular AI',
   );
   setText('menuStatus', '');
+  drawParty();
   preload(mapName);
 }
 function roomCode() {
@@ -292,16 +293,21 @@ for (let k of ['arena', 'rules', 'kit', 'difficulty'])
   $(k).onchange = () => {
     syncMode(k);
     menuChange();
+    if (party && (k === 'arena' || k === 'rules')) lounge.tellParty('set', { map: mapName, rule });
   };
 $('room').onfocus = () => $('room').select();
 $('room').oninput = menuChange;
 $('newRoom').onclick = () => {
+  if (party) return lounge.leaveParty();
   if (roomCode() !== 'PUBLIC') $('room').value = 'PUBLIC';
   else {
     let chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     let a = new Uint8Array(6);
     crypto.getRandomValues(a);
     $('room').value = [...a].map((n) => chars[n % chars.length]).join('');
+    // The new code is a lobby straight away, so friends have somewhere to land.
+    menuChange();
+    return lounge.openParty({ room: roomCode(), map: mapName, rule });
   }
   menuChange();
 };
@@ -341,16 +347,102 @@ const lounge = createLounge({
   name: () => $('name').value.trim() || 'Operator',
   room: privateRoom,
   playing: () => running,
+  // An invite leads to the lobby. The host starts the match for everyone.
   join(v) {
     if (running) leave();
-    mode = 'online';
-    $('room').value = v.room;
-    $('arena').value = v.map;
-    $('rules').value = v.rule;
-    menuChange();
-    $('play').click();
+    setText('menuStatus', 'Joining lobby ' + v.room + '…');
+    lounge.joinParty(v);
+  },
+  onParty,
+  onStart(v) {
+    if (running) return;
+    showParty(v);
+    side = v.side;
+    audio.init(prefs.sfx);
+    start();
   },
 });
+let party = null,
+  self = null,
+  side;
+function showParty(v) {
+  mode = 'online';
+  $('room').value = v.room;
+  $('arena').value = v.map;
+  $('rules').value = v.rule;
+}
+function onParty(next, id, message = '') {
+  const before = party;
+  party = next;
+  self = id;
+  if (running) return;
+  if (next) showParty(next);
+  else if (before) $('room').value = 'PUBLIC';
+  menuChange();
+  if (message) setText('menuStatus', message);
+}
+function drawParty() {
+  const on = mode === 'online' && !!party,
+    mine = on && party.members.find((p) => p.id === self),
+    host = on && party.host === self;
+  show('party', on);
+  $('menu').classList.toggle('inParty', on);
+  $('room').readOnly = on;
+  for (const k of ['arena', 'rules']) $(k).disabled = on && (!host || party.live);
+  $('play').disabled = on && !mine;
+  if (!on) return;
+  setText('newRoom', 'Leave');
+  setText('partyTitle', 'Private lobby · ' + party.members.length + (party.rule === 'district' ? ' / 24' : ' / 10'));
+  const waiting = party.members.filter((p) => p.id !== party.host && !p.ready && p.status !== 'match').length;
+  setText(
+    'partyNote',
+    !mine
+      ? 'Reconnecting…'
+      : party.live
+        ? 'Match in progress.'
+        : host
+          ? party.members.length < 2
+            ? 'Invite friends, or start with bots.'
+            : waiting
+              ? 'Waiting on ' + waiting + '. You can start anytime.'
+              : 'Everyone is ready.'
+          : mine.ready
+            ? 'Waiting for the host to start.'
+            : 'Tap Ready. The host starts the match.',
+  );
+  $('playLabel').textContent = party.live ? 'Join match' : host ? 'Start match' : mine?.ready ? 'Not ready' : 'Ready';
+  $('partyList').replaceChildren(
+    ...party.members.map((p) => {
+      const row = document.createElement('div'),
+        who = document.createElement('strong'),
+        state = document.createElement('small'),
+        team = document.createElement(p.id === self ? 'button' : 'span');
+      row.className = 'mate';
+      who.textContent = p.name + (p.id === self ? ' (you)' : '');
+      state.textContent = p.status === 'match' ? 'In match' : p.id === party.host ? 'Host' : p.ready ? 'Ready' : 'Not ready';
+      state.classList.toggle('go', p.ready || p.id === party.host);
+      team.className = 'side s' + p.side;
+      team.textContent = p.side ? 'Ember' : 'Cobalt';
+      if (p.id === self) {
+        team.type = 'button';
+        team.setAttribute('aria-label', 'Switch to ' + (p.side ? 'Cobalt' : 'Ember'));
+        team.onclick = () => lounge.tellParty('side', { side: 1 - p.side });
+      }
+      row.append(who, state, team);
+      if (host && p.id !== self && !party.live) {
+        const out = document.createElement('button');
+        out.type = 'button';
+        out.className = 'out';
+        out.textContent = '×';
+        out.setAttribute('aria-label', 'Remove ' + p.name);
+        out.onclick = () => lounge.tellParty('kick', { id: p.id });
+        row.append(out);
+      }
+      return row;
+    }),
+  );
+}
+$('partyInvite').onclick = () => lounge.friends();
 $('name').addEventListener('change', () => lounge.status(running ? 'match' : 'lobby'));
 $('age').onchange = () => ($('accept').disabled = !$('age').checked);
 $('safe').onclick = () => {
@@ -388,6 +480,7 @@ $('accept').onclick = () => {
   show('menu');
   menuChange();
   checkInvite();
+  if (roomCode() !== 'PUBLIC') lounge.openParty({ room: roomCode(), map: mapName, rule });
   lounge.begin();
 };
 // Safari only hides its toolbars for a home-screen launch.
@@ -421,6 +514,7 @@ if (get('ageConfirmed', false)) {
   show('menu');
   menuChange();
   checkInvite();
+  if (roomCode() !== 'PUBLIC') lounge.openParty({ room: roomCode(), map: mapName, rule });
   lounge.begin();
 }
 function settings() {
@@ -465,10 +559,26 @@ $('closeSettings').onclick = () => {
   if (!running) audio.menu(prefs.sfx);
   else if (!paused) audio.init(prefs.sfx);
 };
+let triedLobby = '';
 $('play').onclick = () => {
   if (!$('warning').classList.contains('hidden') || running) return;
   if (prefs.tilt) askForTilt();
   audio.init(prefs.sfx);
+  if (mode === 'online' && party) {
+    const host = party.host === self;
+    if (host || party.live) lounge.tellParty('start');
+    else lounge.tellParty('ready', { ready: !party.members.find((p) => p.id === self)?.ready });
+    return;
+  }
+  // A typed code opens its lobby. If the lobby cannot be reached, a second
+  // press still goes straight to the match.
+  if (mode === 'online' && /^[A-Z0-9]{4,10}$/.test(roomCode()) && roomCode() !== 'PUBLIC' && triedLobby !== roomCode()) {
+    triedLobby = roomCode();
+    setText('menuStatus', 'Opening lobby ' + triedLobby + '…');
+    lounge.openParty({ room: triedLobby, map: mapName, rule });
+    return;
+  }
+  side = undefined;
   start();
 };
 const tilt = createTilt((yaw, pitch) => {
@@ -665,7 +775,7 @@ function start() {
       }
       return;
     }
-    transport.start({ room, map: mapName, rule, name, weapon, builds: equip.builds(), gear: gearCode() });
+    transport.start({ room, map: mapName, rule, name, weapon, builds: equip.builds(), gear: gearCode(), side: room === 'PUBLIC' ? undefined : side });
   });
 }
 function leave(message = '') {
@@ -699,6 +809,9 @@ function leave(message = '') {
   show('settingsPanel', false);
   $('deployScreen').classList.remove('arrival','ember');
     show('deployScreen', false);
+  if (party) showParty(party);
+  triedLobby = '';
+  menuChange();
   setText('menuStatus', message);
   setText('notice', '');
   world?.clearActors();

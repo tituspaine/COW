@@ -586,7 +586,7 @@ export class MatchRoom extends DurableObject {
         name,
         x.weapon !== 'ROOK' && validKey(WEAPONS, x.weapon) ? x.weapon : 'VELA',
         false,
-        undefined,
+        this.sideFor(x.side),
         x.builds,
         x.gear,
       );
@@ -621,6 +621,13 @@ export class MatchRoom extends DurableObject {
       resumed,
       voiceScope: this.match.voiceScope,
     });
+  }
+  // Friends from a private lobby arrive on the side they chose.
+  sideFor(side) {
+    if (this.publicRoom || (side !== 0 && side !== 1)) return undefined;
+    let people = 0;
+    for (const p of this.match.players.values()) if (!p.bot && p.team === side) people++;
+    return people < this.capacity / 2 ? side : undefined;
   }
   async ice(peer, now) {
     const { seat } = peer;

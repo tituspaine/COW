@@ -71,6 +71,58 @@ test('lobby carries world chat, friend requests, presence, private messages and 
   c.raw.send('ping');
   await until(() => c.last('pong'));
 });
+test('a private lobby waits for its host, keeps friends together and survives a reconnect', async () => {
+  const a = await enter('Host'),
+    b = await enter('Pal'),
+    c = await enter('Late');
+  b.send({ type: 'party-join', room: 'LOBBY7', map: 'crossing', rule: 'district' });
+  assert.match((await until(() => b.last('party-closed'))).text, /closed/);
+  a.send({ type: 'party-open', room: 'LOBBY7', map: 'crossing', rule: 'district' });
+  assert.equal((await until(() => a.last('party'))).host, a.id);
+  b.send({ type: 'party-join', room: 'LOBBY7' });
+  const both = await until(() => a.last('party')?.members.length === 2 && a.last('party'));
+  assert.deepEqual(both.members.map((p) => p.side), [0, 0], 'friends start on one side');
+  await until(() => b.last('party'));
+  b.send({ type: 'party-start' });
+  b.send({ type: 'party-set', map: 'harbor', rule: 'engagement' });
+  b.send({ type: 'party-ready', ready: true });
+  await until(() => a.last('party').members[1].ready);
+  assert.equal(b.last('party-start'), undefined, 'joining never starts a match');
+  assert.equal(a.last('party').map, 'crossing', 'only the host picks the map');
+  b.send({ type: 'party-side', side: 1 });
+  await until(() => a.last('party').members[1].side === 1);
+  a.send({ type: 'party-set', map: 'harbor', rule: 'engagement' });
+  await until(() => b.last('party').map === 'harbor');
+  a.send({ type: 'party-start' });
+  const go = await until(() => b.last('party-start'));
+  assert.deepEqual([go.room, go.map, go.rule, go.side], ['LOBBY7', 'harbor', 'engagement', 1]);
+  await until(() => a.last('party-start'));
+  a.send({ type: 'status', status: 'match' });
+  await until(() => b.last('party').live);
+  c.send({ type: 'party-join', room: 'LOBBY7' });
+  assert.equal((await until(() => c.last('party'))).live, true);
+  a.close();
+  await until(() => b.last('party').host === b.id);
+  b.send({ type: 'party-kick', id: c.id });
+  assert.match((await until(() => c.last('party-closed'))).text, /removed/);
+});
+test('lobby friends play on the side they chose', async () => {
+  const seat = async (side) => {
+    const s = new WebSocket(origin + '/api/match?room=SIDES1&map=harbor&rule=engagement');
+    open.push(s);
+    let id, state;
+    s.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.type === 'hello') s.send(JSON.stringify({ type: 'join', name: 'P', weapon: 'VELA', side }));
+      else if (m.type === 'welcome') id = m.id;
+      else if (m.players) state = m;
+    };
+    return until(() => state?.players.find((p) => p.id === id));
+  };
+  assert.equal((await seat(1)).team, 1);
+  assert.equal((await seat(1)).team, 1);
+  assert.equal((await seat(0)).team, 0);
+});
 test('lobby limits floods and strips links and slurs', async () => {
   const a = await enter('Flood'),
     b = await enter('Reader');
