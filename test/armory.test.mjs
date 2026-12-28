@@ -11,6 +11,9 @@ test('Server validates every digit and rejects unsupported parts without accepti
     VELA: standard,
     ARK: '0120125',
     TERN: standard,
+    WASP: standard,
+    MAKO: standard,
+    HERON: standard,
   });
   assert.equal(decodeBuild('C1-VELA-2222222-94'), null);
   assert.equal(decodeBuild('C1-COPY-0000000-00'), null);

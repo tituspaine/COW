@@ -132,7 +132,7 @@ function duel(rule) {
 test('arsenal cycles the weapon and magazine on every elimination, resets next round', () => {
   const { m, a, b } = duel('arsenal');
   assert.equal(a.weapon, 'VELA');
-  for (const weapon of ['ARK', 'TERN', 'VELA', 'ARK']) {
+  for (const weapon of ['ARK', 'TERN', 'WASP', 'MAKO', 'HERON', 'VELA', 'ARK']) {
     a.cooldown = 0;
     b.hp = 1;
     b.dead = 0;
@@ -141,7 +141,7 @@ test('arsenal cycles the weapon and magazine on every elimination, resets next r
     assert.equal(a.ammo, WEAPONS[weapon].mag);
     assert.ok(events.some((e) => e.type === 'progression' && e.weapon === weapon));
   }
-  assert.deepEqual(m.score, [4, 0]);
+  assert.deepEqual(m.score, [7, 0]);
   m.finished = TICK;
   advance(m);
   assert.equal(a.weapon, 'VELA');

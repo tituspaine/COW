@@ -51,11 +51,8 @@ export const catalog = [
 ];
 export const standard = '0000000';
 export const cleanBuild = (raw) => (typeof raw === 'string' && /^[012]{6}[0-5]$/.test(raw) ? raw : standard);
-export const cleanBuilds = (raw) => ({
-  VELA: cleanBuild(raw?.VELA),
-  ARK: cleanBuild(raw?.ARK),
-  TERN: cleanBuild(raw?.TERN),
-});
+export const guns = ['VELA', 'ARK', 'TERN', 'WASP', 'MAKO', 'HERON'];
+export const cleanBuilds = (raw) => Object.fromEntries(guns.map((id) => [id, cleanBuild(raw?.[id])]));
 const caches = new WeakMap();
 export function stats(base, raw) {
   const key = cleanBuild(raw);
@@ -77,7 +74,7 @@ export function stats(base, raw) {
 export const shapes = ['ring', 'dot', 'chevron'];
 export const tints = ['#ff4936', '#a5ff53', '#58e6ff', '#ffbb45'];
 export function encodeBuild(id, code, shape, tint) {
-  if (!['ARK', 'TERN', 'VELA'].includes(id) || !shapes.includes(shape) || !tints.includes(tint)) return '';
+  if (!guns.includes(id) || !shapes.includes(shape) || !tints.includes(tint)) return '';
   return 'C1-' + id + '-' + cleanBuild(code) + '-' + shapes.indexOf(shape) + tints.indexOf(tint);
 }
 export function decodeBuild(input) {
@@ -85,6 +82,6 @@ export function decodeBuild(input) {
   const value = input
     .trim()
     .toUpperCase()
-    .match(/^C1-(VELA|ARK|TERN)-([012]{6}[0-5])-([012])([0-3])$/);
+    .match(/^C1-(VELA|ARK|TERN|WASP|MAKO|HERON)-([012]{6}[0-5])-([012])([0-3])$/);
   return value ? { id: value[1], code: value[2], shape: shapes[+value[3]], tint: tints[+value[4]] } : null;
 }

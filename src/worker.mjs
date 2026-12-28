@@ -562,6 +562,7 @@ export class MatchRoom extends DurableObject {
         false,
         undefined,
         x.builds,
+        x.gear,
       );
       if (this.match.voiceScope === 'squad') {
         // Pack six seats into one stable voice group. Friends on opposite

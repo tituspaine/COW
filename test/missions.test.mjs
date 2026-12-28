@@ -165,7 +165,7 @@ test('rating bands and archetypes vary within a roster and rookie AI gives a new
     syncBots(m);
     const bots = snapshot(m).players.filter((p) => p.bot);
     assert.ok(bots.every((p) => p.skill >= low && p.skill <= high));
-    assert.equal(new Set(bots.map((b) => b.archetype)).size, 4);
+    assert.equal(new Set(bots.map((b) => b.archetype)).size, 5);
     assert.ok(new Set(bots.map((b) => b.skill)).size >= 4);
   }
   const m = createMatch('harbor', 'team', 0, 'engagement', 'rookie');

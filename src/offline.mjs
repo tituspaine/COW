@@ -27,7 +27,7 @@ self.onmessage = ({ data: m }) => {
       m.rule,
       m.difficulty,
     );
-    addPlayer(match, id, m.name, m.weapon, false, undefined, m.builds);
+    addPlayer(match, id, m.name, m.weapon, false, undefined, m.builds, m.gear);
     syncBots(match);
     paused = false;
     last = performance.now();

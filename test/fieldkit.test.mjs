@@ -109,7 +109,7 @@ test('pistol uses the fixed build, keeps both magazines, blocks shots while draw
 test('spoofed pistol loadout and equipment in locked modes are rejected', () => {
   const m = createMatch();
   assert.equal(addPlayer(m, 'x', 'X', 'ROOK').weapon, 'VELA');
-  assert.deepEqual(Object.keys(WEAPONS), ['VELA', 'ARK', 'TERN']);
+  assert.deepEqual(Object.keys(WEAPONS), ['VELA', 'ARK', 'TERN', 'WASP', 'MAKO', 'HERON']);
   for (const r of ['precision', 'arsenal']) {
     const { m, a } = pair('harbor', r);
     const key = a.weapon;

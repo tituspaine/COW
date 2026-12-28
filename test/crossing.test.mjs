@@ -129,7 +129,7 @@ test('every tap phase across all weapons fires twice, never repeats a stale trig
       const p = player(m, 'a', weapon);
       const second = Math.ceil((phase + w.delay * 1000) / 50),
         fired = [];
-      for (let seq = 1; seq <= 15; seq++) {
+      for (let seq = 1; seq <= 30; seq++) {
         const tap = seq === 1 || seq === second;
         applyInput(m, p, { seq, fire: tap, fireTap: tap });
         advance(m);
@@ -139,7 +139,7 @@ test('every tap phase across all weapons fires twice, never repeats a stale trig
       const other = createMatch();
       const q = player(other, 'b', weapon);
       applyInput(other, q, { seq: 1, fire: true });
-      ticks(other, 20);
+      ticks(other, 24);
       assert.equal(q.ammo, w.mag - 1);
     }
 });

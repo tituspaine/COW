@@ -1,4 +1,5 @@
 import { cleanBuilds, stats } from './armory.mjs';
+import { cleanGear, readGear } from './gear.mjs';
 import { kickRecoil, restRecoil, settleRecoil } from './recoil.mjs';
 import { traceBody } from './hitbox.mjs';
 import {
@@ -12,7 +13,7 @@ import {
   moveIndoors,
   interiorRay,
 } from './interiors.mjs';
-export const VERSION = '0.8.0';
+export const VERSION = '0.9.0';
 // The world advances 60 times a second. Inputs and snapshots travel at 30.
 export const RATE = 60,
   TICK = 1 / RATE,
@@ -33,6 +34,7 @@ export const WEAPONS = {
     range: 78,
     spread: 0.022,
     falloff: 28,
+    fov: 23,
   },
   ARK: {
     name: 'ARK / C9',
@@ -43,6 +45,7 @@ export const WEAPONS = {
     range: 55,
     spread: 0.029,
     falloff: 16,
+    fov: 16,
   },
   TERN: {
     name: 'TERN / M7',
@@ -53,9 +56,48 @@ export const WEAPONS = {
     range: 95,
     spread: 0.014,
     falloff: 44,
+    fov: 39,
+    head: 1.95,
+  },
+  WASP: {
+    name: 'WASP / P9',
+    damage: 19,
+    delay: 0.067,
+    mag: 32,
+    reload: 1.55,
+    range: 44,
+    spread: 0.033,
+    falloff: 11,
+    fov: 14,
+  },
+  MAKO: {
+    name: 'MAKO / S12',
+    damage: 14,
+    delay: 0.43,
+    mag: 8,
+    reload: 2.25,
+    range: 24,
+    spread: 0.03,
+    falloff: 7,
+    fov: 11,
+    head: 1.25,
+    pellets: 8,
+    cone: 0.062,
+  },
+  HERON: {
+    name: 'HERON / X1',
+    damage: 103,
+    delay: 1.15,
+    mag: 5,
+    reload: 2.9,
+    range: 145,
+    spread: 0.075,
+    falloff: 95,
+    fov: 47,
+    head: 1.95,
   },
 };
-// Existing loadout menus enumerate the three primary weapons. Only a swap
+// Existing loadout menus enumerate the primary weapons. Only a swap
 // can equip the fixed service pistol, even if a client spoofs its join kit.
 Object.defineProperty(WEAPONS, 'ROOK', {
   value: Object.freeze({
@@ -67,8 +109,10 @@ Object.defineProperty(WEAPONS, 'ROOK', {
     range: 47,
     spread: 0.026,
     falloff: 14,
+    fov: 11,
   }),
 });
+export const primaries = Object.keys(WEAPONS);
 const equipmentAllowed = (m) => m.rule !== 'arsenal' && m.rule !== 'precision';
 const SIDEARM_BUILD = '0000000';
 const ACTIONS = ['slide', 'swap', 'melee', 'throw', 'frag'];
@@ -603,6 +647,8 @@ const ARCHETYPES = [
   { name: 'Scout', weapon: 'ARK', distance: 6, strafe: 0.82, burst: 0.92 },
   { name: 'Anchor', weapon: 'TERN', distance: 21, strafe: 0.24, burst: 0.87 },
   { name: 'Support', weapon: 'VELA', distance: 15, strafe: 0.42, burst: 1.23 },
+  { name: 'Raider', weapon: 'WASP', distance: 5, strafe: 0.86, burst: 1.1 },
+  { name: 'Breacher', weapon: 'MAKO', distance: 4, strafe: 0.55, burst: 0.8 },
 ];
 // Distribute ability across a bounded range with a staggered sequence. A
 // roster change never rerolls the skill or temperament of an existing bot.
@@ -641,6 +687,8 @@ export function createMatch(
     dropSerial: 0,
     projectiles: [],
     smokes: [],
+    mines: [],
+    fires: [],
     itemSerial: 0,
     damageToFixtures: new Map(),
     aidTimers: new Map(),
@@ -677,7 +725,11 @@ function teams(m, bots = true) {
   for (const q of m.players.values()) if (bots || !q.bot) counts[q.team]++;
   return counts;
 }
-export function addPlayer(m, id, name, weapon = 'VELA', bot = false, preferredTeam, builds = {}) {
+function botGear(m) {
+  const n = m.aiSerial % 5;
+  return ['frag.smoke.hands', 'frag.flash.flak', 'fire.smoke.medic', 'mine.flash.hands', 'frag.smoke.belt'][n];
+}
+export function addPlayer(m, id, name, weapon = 'VELA', bot = false, preferredTeam, builds = {}, gear = '') {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(id) || m.players.has(id))
     throw new Error('Invalid player ID');
   const counts = teams(m, bot);
@@ -701,6 +753,7 @@ export function addPlayer(m, id, name, weapon = 'VELA', bot = false, preferredTe
     kills: 0,
     humanKills: 0,
     builds: cleanBuilds(builds),
+    gear: gear ? cleanGear(gear) : bot ? botGear(m) : 'frag.smoke.none',
     deaths: 0,
     confirms: 0,
     denies: 0,
@@ -809,8 +862,9 @@ function respawn(m, p) {
     slide: 0,
     slideLock: 0,
     stowedAmmo: equipmentAllowed(m) ? WEAPONS.ROOK.mag : 0,
-    grenades: +equipmentAllowed(m),
-    frags: +equipmentAllowed(m),
+    grenades: equipmentAllowed(m) ? 1 + (readGear(p.gear).perk === 'belt') : 0,
+    frags: equipmentAllowed(m) ? 1 + (readGear(p.gear).perk === 'belt') : 0,
+    blind: 0,
     melee: 0,
     throwing: 0,
     throwingKind: '',
@@ -1127,6 +1181,7 @@ function scan(m, p, brain, map, level) {
     bestScore = Infinity,
     heard;
   for (const q of m.players.values()) {
+    if (p.blind > 0.3) break;
     if (q.team === p.team || q.hp <= 0 || q.protect > 0 || q.disconnected || botGrace(m, q)) continue;
     if (Math.abs(p.x - q.x) > 44 || Math.abs(p.z - q.z) > 44) continue;
     const d = dist(p, q);
@@ -1259,6 +1314,17 @@ function advanceRaid(p, destination, input) {
     magnitude = Math.min(1, dist(p, destination) * 2.5);
   return sanitizeInput({ ...input, x: Math.sin(offset) * magnitude, z: Math.cos(offset) * magnitude });
 }
+// Equipment is a choice, not a reflex: only against a target at throwing range,
+// never at a rookie's first seconds, and never onto a teammate.
+function botThrow(m, p, brain, d, dt) {
+  if (!equipmentAllowed(m) || d < 8 || d > 17 || p.throwing || p.profile.skill < 24) return;
+  if (Math.random() > dt * (0.05 + p.profile.skill * 0.0016)) return;
+  const spot = brain.lastSeen;
+  for (const q of m.players.values()) if (q !== p && q.team === p.team && q.hp > 0 && dist(q, spot) < 6) return;
+  const { lethal, tactical } = readGear(p.gear);
+  if (p.frags && lethal !== 'mine') p.intent = { frag: true };
+  else if (p.grenades && tactical === 'flash') p.intent = { throw: true };
+}
 function botInput(m, p, map, dt) {
   const brain = p.mind,
     level = p.profile;
@@ -1325,6 +1391,7 @@ function botInput(m, p, map, dt) {
       crouch: p.reloading > 0 && d > 8,
       reload: !p.ammo,
     });
+    botThrow(m, p, brain, d, dt);
     if (mission && push && d > 7 && brain.route.length) return advanceRaid(p, brain.route[0], attack);
     return destination ? advanceRaid(p, destination, attack) : attack;
   }
@@ -1502,6 +1569,15 @@ function shoot(m, p, map) {
   const yaw = angle(p.yaw + (Math.random() - 0.5) * spread + (p.punchYaw || 0));
   const pitch = p.pitch + (Math.random() - 0.5) * spread + (p.punchPitch || 0);
   if (!p.bot) kickRecoil(p, p.weapon, w.recoil * (p.crouch ? 0.85 : 1));
+  p.recoil = Math.min(1.7, p.recoil + (w.delay > 0.25 ? 0.85 : 0.41) * w.recoil);
+  // Every pellet is its own ray. A slight ring pattern keeps the spread even.
+  for (let i = 0; i < (w.pellets || 1); i++) {
+    const a = i * 2.39996 + p.ammo,
+      r = w.pellets ? w.cone * Math.sqrt((i + 0.35) / w.pellets) * (p.aim ? 0.8 : 1) : 0;
+    ray(m, p, map, w, angle(yaw + Math.cos(a) * r), pitch + Math.sin(a) * r, i > 0);
+  }
+}
+function ray(m, p, map, w, yaw, pitch, pellet) {
   const y = eye(p),
     dx = -Math.sin(yaw),
     dz = -Math.cos(yaw),
@@ -1520,9 +1596,8 @@ function shoot(m, p, map) {
     victim = q;
     contact = h;
   }
-  p.recoil = Math.min(1.7, p.recoil + (p.weapon === 'TERN' ? 0.85 : 0.41) * w.recoil);
   const e = {
-    type: 'shot',
+    type: pellet ? 'pellet' : 'shot',
     id: p.id,
     x: p.x,
     y,
@@ -1538,6 +1613,18 @@ function shoot(m, p, map) {
     surface: victim ? 'player' : nearest >= range ? 'air' : y + slope * nearest < 0.01 ? 'ground' : 'wall',
   };
   m.events.push(e);
+  // Mines are small and fragile. Shoot one before the beam finds you.
+  for (const mine of m.mines) {
+    if (mine.team === p.team) continue;
+    const n = Math.hypot(1, slope),
+      ox = mine.x - p.x,
+      oy = mine.y - y,
+      oz = mine.z - p.z,
+      along = (ox * dx + oy * slope + oz * dz) / n;
+    if (along < 0 || along / n > nearest + 0.15 || ox * ox + oy * oy + oz * oz - along * along > 0.0144) continue;
+    removeMine(m, mine, true);
+    break;
+  }
   if (!victim) {
     if (trace.piece) {
       const piece = trace.piece;
@@ -1589,14 +1676,14 @@ function shoot(m, p, map) {
           w.damage *
             factor *
             falloff *
-            (contact.headshot ? (p.weapon === 'TERN' ? 1.95 : 1.65) : contact.part === 'leg' ? 0.77 : 1),
+            (contact.headshot ? (w.head || 1.65) : contact.part === 'leg' ? 0.77 : 1),
         );
   applyDamage(m, p, victim, damage, e, p.weapon);
 }
 function applyDamage(m, p, victim, damage, e, weapon) {
   e.damage = Math.min(victim.hp, damage);
   victim.hp -= e.damage;
-  victim.regen = 5;
+  victim.regen = readGear(victim.gear).perk === 'medic' ? 3 : 5;
   if (victim.hp <= 0) {
     // A six-stage District game would snowball with a permanent bonus.
     // Only the previous sector supplies reinforcements on the next front.
@@ -1629,12 +1716,13 @@ function applyDamage(m, p, victim, damage, e, weapon) {
       headshot: !!e.headshot,
     });
     if (m.rule === 'arsenal') {
-      p.weapon = p.primary = ['VELA', 'ARK', 'TERN'][p.kills % 3];
+      p.weapon = p.primary = primaries[p.kills % primaries.length];
       p.build = p.builds[p.weapon];
       p.ammo = stats(WEAPONS[p.weapon], p.build).mag;
       p.reloading = 0;
       p.cooldown = 0.32;
       p.recoil = 0;
+      restRecoil(p);
       p.bufferedShot = null;
       m.events.push({ type: 'progression', id: p.id, weapon: p.weapon });
     }
@@ -1665,7 +1753,8 @@ function equipment(m, p, edge, dt, contacts) {
       p.windup = 'melee';
     } else {
       p.throwing = 0.53;
-      p.windup = p.throwingKind = edge.frag && p.frags ? 'frag' : 'smoke';
+      const kit = readGear(p.gear);
+      p.windup = p.throwingKind = edge.frag && p.frags ? kit.lethal : kit.tactical;
     }
     p.protect = 0;
     p.safeUntil = 0;
@@ -1703,17 +1792,33 @@ function strike(m, p, map) {
     if (contact.piece?.breakId !== undefined) damageFixture(m, p, contact.piece, 45);
   }
 }
+const LETHALS = new Set(['frag', 'mine', 'fire']);
+const FUSE_TIME = { frag: 1.8, smoke: 1.12, flash: 1.35, fire: 4 };
 function launch(m, p, kind) {
+  const count = LETHALS.has(kind) ? 'frags' : 'grenades';
+  if (!p[count]) return;
+  if (kind === 'stim') {
+    if (p.hp >= 100 && !p.blind) return;
+    p[count]--;
+    const hp = Math.min(45, 100 - p.hp);
+    p.hp += hp;
+    p.blind = 0;
+    m.events.push({ type: 'stim', id: p.id, hp: Math.round(hp), x: p.x, y: eye(p) - 0.3, z: p.z });
+    return;
+  }
+  if (kind === 'mine') return plantMine(m, p, count);
   if (m.projectiles.length >= 24) return;
   // Keep the renderer and authority under their common 24-volume budget.
   // Never remove an existing player's cover to make space for a new throw.
   if (kind === 'smoke' && m.smokes.length + m.projectiles.filter((v) => v.kind === 'smoke').length >= 24)
     return;
-  const count = kind === 'frag' ? 'frags' : 'grenades';
-  if (!p[count]) return;
   p[count]--;
-  const pitch = clamp(p.pitch + 0.22, -0.96, 1.32),
-    speed = 14.5;
+  const speed = 14.5;
+  // A bot solves the arc to where it last saw someone.
+  const far = p.bot && p.mind?.lastSeen ? dist(p, p.mind.lastSeen) : 0;
+  const pitch = far
+    ? 0.5 * Math.asin(clamp((far * 11.7) / (speed * speed), 0, 0.98))
+    : clamp(p.pitch + 0.22, -0.96, 1.32);
   const v = speed * Math.cos(pitch);
   const g = {
     id: ++m.itemSerial,
@@ -1725,7 +1830,7 @@ function launch(m, p, kind) {
     vx: -v * Math.sin(p.yaw),
     vy: speed * Math.sin(pitch),
     vz: -v * Math.cos(p.yaw),
-    ttl: kind === 'frag' ? 1.8 : 1.12,
+    ttl: FUSE_TIME[kind],
   };
   m.projectiles.push(g);
   m.events.push({ type: 'throw', id: p.id, kind, x: g.x, y: g.y, z: g.z });
@@ -1774,6 +1879,14 @@ function moveCanister(m, g, map, dt) {
       continue;
     }
     g[axis] += Math.sign(step) * Math.max(0, Math.abs(ray) * t - r - 0.001);
+    if (g.kind === 'fire') {
+      g.vx = g.vz = 0;
+      if (axis === 'y' && step < 0) {
+        g.still = true;
+        g.ttl = 0;
+      }
+      return;
+    }
     if (axis === 'y' && step < 0) {
       const ground = footing(map, g);
       g.vx *= ground.skim;
@@ -1807,7 +1920,19 @@ function popCanister(m, g, map) {
     m.events.push({ type: 'smoke', id, x, y: cloud.y, z });
     return;
   }
-  const blast = { type: 'blast', id, x, y, z, hits: [] };
+  if (g.kind === 'flash') return flashBurst(m, g, map);
+  if (g.kind === 'fire') {
+    if (m.fires.length >= 12) m.fires.shift();
+    m.fires.push({ id: g.id, owner: p, x: round3(x), y: round3(y), z: round3(z), radius: 2.7, ttl: 6, beat: 0 });
+    m.events.push({ type: 'ignite', id, x, y, z });
+    return;
+  }
+  burst(m, p, map, x, y, z, 'FRAG', 6.1, 122);
+}
+const armour = (q) => (readGear(q.gear).perk === 'flak' ? 0.65 : 1);
+function burst(m, p, map, x, y, z, weapon, reach, power) {
+  const blast = { type: 'blast', id: p.id, x, y, z, hits: [] };
+  if (weapon !== 'FRAG') blast.kind = 'mine';
   m.events.push(blast);
   for (const q of m.players.values()) {
     if ((q.team === p.team && p !== q) || q.hp <= 0 || q.protect > 0 || q.disconnected) continue;
@@ -1815,11 +1940,136 @@ function popCanister(m, g, map) {
       dz = q.z - z,
       dy = eye(q) - 0.68 - y;
     const distance = Math.hypot(dx, dy, dz);
-    if (distance >= 6.1 || sightDistance(x, y, z, dx, dy, dz, map, 1) < 0.999) continue;
+    if (distance >= reach || sightDistance(x, y, z, dx, dy, dz, map, 1) < 0.999) continue;
     const hit = { hit: q.id, damage: 0 };
-    const damage = Math.max(1, Math.round(122 * (1 - clamp((distance - 1.2) / 4.9, 0, 1))));
-    applyDamage(m, p, q, damage, hit, 'FRAG');
+    const falloff = 1 - clamp((distance - 1.2) / (reach - 1.2), 0, 1);
+    applyDamage(m, p, q, Math.max(1, Math.round(power * falloff * armour(q))), hit, weapon);
     blast.hits.push(hit);
+  }
+  // A nearby burst sets off or clears any other mine.
+  for (const mine of [...m.mines])
+    if (Math.hypot(mine.x - x, mine.y - y, mine.z - z) < 3.2) removeMine(m, mine, true);
+}
+function flashBurst(m, g, map) {
+  const { x, y, z, owner: p } = g;
+  m.events.push({ type: 'flash', id: p.id, x, y, z });
+  for (const q of m.players.values()) {
+    if (q.hp <= 0 || q.disconnected || (q.team === p.team && q !== p)) continue;
+    const h = eye(q),
+      d = Math.hypot(q.x - x, h - y, q.z - z);
+    if (d > 19 || (d > 0.3 && sightDistance(x, y + 0.05, z, q.x - x, h - y - 0.05, q.z - z, map, 1, null, true) < 0.97))
+      continue;
+    const turn = Math.abs(angle(Math.atan2(q.x - x, q.z - z) - q.yaw));
+    const strength = (1 - (d / 19) ** 1.6) * (turn < 0.95 ? 1 : turn < 1.6 ? 0.55 : 0.22);
+    q.blind = Math.max(q.blind || 0, round3(3.4 * strength));
+  }
+}
+// Every solid in the world is axis-aligned, so the face that was touched is the
+// closest one among six short probes.
+function faceAt(x, y, z, map) {
+  let best = 0.14,
+    normal = null;
+  for (const [nx, ny, nz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) {
+    const d = sightDistance(x, y, z, -nx * 0.14, -ny * 0.14, -nz * 0.14, map, 1) * 0.14;
+    if (d < best) {
+      best = d;
+      normal = [nx, ny, nz];
+    }
+  }
+  return normal;
+}
+function plantMine(m, p, count) {
+  const map = matchMap(m.mapName, m.zone),
+    y = eye(p),
+    c = Math.cos(p.pitch),
+    dx = -Math.sin(p.yaw) * c,
+    dy = Math.sin(p.pitch),
+    dz = -Math.cos(p.yaw) * c;
+  const d = sightDistance(p.x, y, p.z, dx, dy, dz, map, 2.3);
+  let at, normal;
+  if (d < 2.29) {
+    const near = Math.max(0, d - 0.05);
+    at = [p.x + dx * near, y + dy * near, p.z + dz * near];
+    normal = faceAt(...at, map);
+  }
+  if (!normal || normal[1]) {
+    // On open ground it stands up and watches the way the player faced.
+    const step = Math.min(0.7, Math.max(0, sightDistance(p.x, (p.y || 0) + 0.2, p.z, -Math.sin(p.yaw), 0, -Math.cos(p.yaw), map, 0.9) - 0.12));
+    at = [p.x - Math.sin(p.yaw) * step, (p.y || 0) + 0.17, p.z - Math.cos(p.yaw) * step];
+    normal = [-Math.sin(p.yaw), 0, -Math.cos(p.yaw)];
+  }
+  const len = Math.min(4.6, sightDistance(at[0] + normal[0] * 0.05, at[1], at[2] + normal[2] * 0.05, normal[0], 0, normal[2], map, 4.6));
+  if (len < 0.35) return;
+  p[count]--;
+  const own = m.mines.filter((v) => v.owner === p);
+  if (own.length >= 2) removeMine(m, own[0]);
+  if (m.mines.length >= 30) removeMine(m, m.mines[0]);
+  const mine = {
+    id: ++m.itemSerial,
+    owner: p,
+    team: p.team,
+    x: round3(at[0]),
+    y: round3(at[1]),
+    z: round3(at[2]),
+    nx: round3(normal[0]),
+    nz: round3(normal[2]),
+    len: round3(len),
+    arm: 1,
+  };
+  m.mines.push(mine);
+  m.events.push({ type: 'mine', id: p.id, x: mine.x, y: mine.y, z: mine.z });
+}
+function removeMine(m, mine, broken = false) {
+  const i = m.mines.indexOf(mine);
+  if (i < 0) return;
+  m.mines.splice(i, 1);
+  if (broken) m.events.push({ type: 'disarm', x: mine.x, y: mine.y, z: mine.z });
+}
+function updateHazards(m, map, dt) {
+  for (const mine of [...m.mines]) {
+    if (!m.mines.includes(mine)) continue;
+    if (!m.players.has(mine.owner.id)) {
+      removeMine(m, mine);
+      continue;
+    }
+    if (mine.arm > 0) {
+      mine.arm = Math.max(0, mine.arm - dt);
+      continue;
+    }
+    for (const q of m.players.values()) {
+      if (q.team === mine.team || q.hp <= 0 || q.protect > 0 || q.disconnected) continue;
+      const rx = q.x - mine.x,
+        rz = q.z - mine.z,
+        t = clamp(rx * mine.nx + rz * mine.nz, 0, mine.len);
+      if (Math.hypot(rx - mine.nx * t, rz - mine.nz * t) > 0.37) continue;
+      const feet = q.y || 0;
+      if (mine.y < feet - 0.02 || mine.y > feet + (q.crouch ? 1.45 : 1.84)) continue;
+      removeMine(m, mine);
+      burst(m, mine.owner, map, mine.x + mine.nx * 0.12, mine.y + 0.03, mine.z + mine.nz * 0.12, 'TRIPWIRE', 4.6, 140);
+      break;
+    }
+  }
+  for (let i = m.fires.length - 1; i >= 0; i--) {
+    const f = m.fires[i];
+    f.ttl -= dt;
+    const doused = m.smokes.some((c) => c.radius > 1.2 && Math.hypot(c.x - f.x, c.y - f.y, c.z - f.z) < c.radius + 0.6);
+    if (f.ttl <= 0 || doused) {
+      if (doused) m.events.push({ type: 'douse', x: f.x, y: f.y, z: f.z });
+      m.fires.splice(i, 1);
+      continue;
+    }
+    f.beat -= dt;
+    if (f.beat > 0) continue;
+    f.beat = 0.25;
+    for (const q of m.players.values()) {
+      if ((q.team === f.owner.team && q !== f.owner) || q.hp <= 0 || q.protect > 0 || q.disconnected) continue;
+      const d = Math.hypot(q.x - f.x, q.z - f.z);
+      if (d > f.radius || Math.abs((q.y || 0) - f.y) > 0.9) continue;
+      if (d > 0.4 && sightDistance(f.x, f.y + 0.4, f.z, q.x - f.x, 0, q.z - f.z, map, 1) < 0.99) continue;
+      const e = { type: 'burn', id: f.owner.id, hit: q.id, damage: 0, x: f.x, z: f.z };
+      applyDamage(m, f.owner, q, Math.max(1, Math.round(8 * armour(q))), e, 'INCENDIARY');
+      m.events.push(e);
+    }
   }
 }
 // Trace damage before changing any cover. A blast can open a route without
@@ -2123,6 +2373,8 @@ export function advance(m, dt = TICK) {
       m.locked = false;
       m.drops = [];
       m.smokes = [];
+      m.mines = [];
+      m.fires = [];
       m.projectiles = [];
       for (const p of m.players.values()) {
         p.kills = 0;
@@ -2149,6 +2401,7 @@ export function advance(m, dt = TICK) {
   if (m.time < 1e-7) m.time = 0;
   const map = updateOrdnance(m, matchMap(m.mapName, m.zone), dt);
   if (m.mapName === 'crossing' && !search) investigate(m, map);
+  updateHazards(m, map, dt);
   const contacts = [];
   // Snapshot everyone before motion, then resolve shots from the same time slice.
   for (const p of m.players.values()) {
@@ -2181,6 +2434,7 @@ export function advance(m, dt = TICK) {
       if (p.history.length > ticks(MAX_REWIND) + 1) p.history.shift();
     }
     p.protect = Math.max(0, p.protect - dt);
+    if (p.blind) p.blind = Math.max(0, p.blind - dt);
     p.recoil *= Math.exp(-dt * 5);
     settleRecoil(p, dt, stats(WEAPONS[p.weapon], p.build).delay);
     p.firing = Math.max(0, p.firing - dt);
@@ -2245,7 +2499,7 @@ export function advance(m, dt = TICK) {
       p.trigger = false;
       continue;
     }
-    if ((i.reload || !p.ammo) && p.ammo < w.mag && !p.reloading) p.reloading = w.reload;
+    if ((i.reload || !p.ammo) && p.ammo < w.mag && !p.reloading) p.reloading = w.reload * (readGear(p.gear).perk === 'hands' ? 0.82 : 1);
     if (!p.ammo || p.reloading || p.disconnected) p.bufferedShot = null;
     else if (tap && p.cooldown > 1e-7 && p.cooldown <= 0.05 + 1e-7) p.bufferedShot = { seq: tap };
     p.trigger =
@@ -2345,6 +2599,8 @@ export function snapshot(m) {
       z: round3(z),
       ttl: round3(ttl),
     })),
+    mines: m.mines.map(({ owner, arm, ...v }) => ({ ...v, live: arm <= 0 })),
+    fires: m.fires.map(({ id, x, y, z, radius }) => ({ id, x, y, z, radius })),
     matchId: m.matchId,
     drops: m.drops.map((t) => ({ ...t, x: round3(t.x), z: round3(t.z), ttl: round3(t.ttl) })),
     tick: m.tick,
@@ -2423,6 +2679,8 @@ export function snapshot(m) {
       throwingKind: p.throwingKind,
       grenades: p.grenades,
       frags: p.frags,
+      gear: p.gear,
+      blind: round2(p.blind || 0),
       build: p.build,
       seq: p.seq,
       jumpHeld: p.jumpHeld,
