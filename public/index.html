@@ -38,6 +38,35 @@
         <button id="safe" class="ghost">Reduce flashes, blood and camera shake</button>
       </div>
     </section>
+    <dialog id="deviceTest" class="dialog" aria-label="Device performance test">
+      <div id="testIntro">
+        <small>District &nbsp; / &nbsp; Device check</small>
+        <h2>Test 12v12 performance</h2>
+        <p>
+          Play in landscape with 23 bots on the same device. Run through the ticket hall, fire, aim and
+          turn quickly. Choose a full round to check for slowdown over time.
+        </p>
+        <p>
+          This measures frame timing and touch handling in this browser. It cannot measure screen latency,
+          temperature or your connection. Results stay on this device.
+        </p>
+        <div class="testActions">
+          <button id="shortTest" class="primary">Play 60 seconds</button>
+          <button id="longTest" class="ghost">Full round · 8 min</button>
+        </div>
+        <button id="testCancel" class="testExit">Back to lobby</button>
+      </div>
+      <div id="testReport" hidden>
+        <small>Device check &nbsp; / &nbsp; Average frame rate</small>
+        <h2 id="reportSummary"></h2>
+        <div id="reportDetail"></div>
+        <p id="reportAdvice"></p>
+        <div class="testActions">
+          <button id="copyTest" class="primary">Copy results</button
+          ><button id="reportDone" class="ghost">Back to lobby</button>
+        </div>
+      </div>
+    </dialog>
     <section id="menu" class="screen hidden">
       <header>
         <div class="brand">COW<span>MOBILE</span></div>
@@ -117,7 +146,7 @@
         <button id="play" class="primary">Deploy <b>››</b></button>
         <div id="squad"></div>
       </div>
-      <div class="tiny" id="build">0.5.0</div>
+      <div class="tiny" id="build">0.5.1</div>
     </section>
     <div id="deployScreen" class="hidden">
       <div>
@@ -133,6 +162,7 @@
       </div>
       <div id="readout">
         <div id="location">HARBOR NINE</div>
+        <div id="testClock" hidden></div>
         <div id="net">OFFLINE</div>
         <div id="perf">-- FPS</div>
       </div>
@@ -284,19 +314,21 @@
           shoots without zoom. Tap ADS to keep your sights raised.
         </p>
         <p>
-          Last Crossing moves from backup power to the ticket hall to ferry boarding. Hold each marked zone
-          uncontested. The final zone earns double points. Shoot shutters and doors to open shortcuts. Jump
-          through shop windows and climb the stairs.
+          District moves through six sectors. Moving front has three. Hold the marked zone uncontested. Shoot
+          shutters and doors to open shortcuts, jump through windows or climb the stairs to a rooftop. Shoot a
+          switchboard to cut power for that building until the next round.
         </p>
         <p>
           Keyboard and mouse · WASD to move, Shift to sprint, C to crouch or slide, Space to jump, R to
           reload, right click to aim, Tab for scores, Esc for the menu.
         </p>
         <p>
-          Mic is off by default. Public rooms use team voice. In code rooms everyone on voice can hear you.
-          Use Score to mute individual players. Direct voice may share your IP. If WebRTC fails, Radio sends
-          audio through the game server over TLS. The game does not record it.
+          Mic is off by default. District uses squads of six. Code rooms can put both teams in the same voice
+          squad. In other modes, public voice is for teammates and code rooms share one channel. Use Score to
+          mute individual players. Direct voice may share your IP. If WebRTC fails, Radio sends audio through
+          the game server over TLS. The game does not record it.
         </p>
+        <button id="phoneCheck" class="ghost">Test 12v12 performance</button>
         <a
           id="checkVoice"
           href="/voice-check"

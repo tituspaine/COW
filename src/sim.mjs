@@ -9,7 +9,7 @@ import {
   moveIndoors,
   interiorRay,
 } from './interiors.mjs';
-export const VERSION = '0.5.0';
+export const VERSION = '0.5.1';
 export const TICK = 1 / 20,
   LIMIT = 41,
   RADIUS = 0.39,
@@ -229,6 +229,7 @@ function firstZone(crossing, rule) {
         shutters: [SHUTTER_HP, SHUTTER_HP],
         wins: [],
         broken: [],
+        powerOff: 0,
       }
     : neutral;
 }
@@ -1261,6 +1262,22 @@ function shoot(m, p, map) {
   if (!victim) {
     if (trace.piece) {
       const piece = trace.piece;
+      if (piece.kind === 'cabinet') {
+        e.surface = 'cabinet';
+        const flag = 1 << piece.building;
+        if (!(m.zone.powerOff & flag)) {
+          m.zone.powerOff |= flag;
+          m.events.push({
+            type: 'outage',
+            id: p.id,
+            building: piece.building,
+            x: p.x + dx * nearest,
+            y: y + slope * nearest,
+            z: p.z + dz * nearest,
+          });
+        }
+        return;
+      }
       e.surface =
         piece.breakId !== undefined
           ? piece.kind

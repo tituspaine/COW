@@ -1,4 +1,5 @@
-import { BUILDINGS } from './interiors.mjs';
+import { waterfront } from './waterfront.mjs';
+import { BUILDINGS, nearBuilding } from './interiors.mjs';
 import * as T from 'three';
 import { stats } from './armory.mjs';
 import { angle, clamp, MAPS, WEAPONS } from './sim.mjs';
@@ -127,6 +128,7 @@ export class World {
     sun.position.set(-8, 9, -6);
     scene.add(sun);
     this.floor = terrain(scene, name);
+    this.harbor = name === 'crossing' ? waterfront(scene) : null;
     this.floor.material.uniforms.mirror.value = this.rt.texture;
     this.newEffects();
     this.weatherGeo = new T.BufferGeometry();
@@ -241,8 +243,9 @@ export class World {
         this.scar = this.scars.count = 0;
       }
       this.previousStage = zone.phase;
+      this.powerOff = zone.powerOff || 0;
       this.floor.userData.crossing.sync(zone, this.rule === 'district');
-      this.floor.userData.interior.sync(zone.broken);
+      this.floor.userData.interior.sync(zone.broken, zone.powerOff);
       this.zone.position.set(zone.x, 0.039, zone.z);
       this.zone.scale.setScalar(zone.radius / 5.5);
     }
@@ -308,6 +311,14 @@ export class World {
       let d = Math.max(0.6, e.distance - Math.min(9, e.distance * 0.79));
       this.tracers.set([e.x + d * dx, h + dy * d - 0.05, e.z + d * dz, x, y, z, 0.072], (this.ti++ % 14) * 7);
     }
+    if (this.harbor && !reduced && e.id !== me) {
+      // Propagate short pulses from nearby discharges through the room
+      // material. A nearby shot takes precedence over more distant fire.
+      const glow = this.floor.userData.interior.flash;
+      const distance = Math.hypot(e.x - this.camera.position.x, e.z - this.camera.position.z);
+      if (distance < 16 && glow && glow.w < 0.81)
+        glow.set(e.x + dx * 0.5, h + dy * 0.5, e.z + dz * 0.5, 0.77);
+    }
     if (e.surface === 'air') return;
     if (!e.hit && (e.surface === 'wall' || e.surface === 'ground') && Number.isFinite(x + y + z)) {
       const m = this.scarPose;
@@ -319,8 +330,17 @@ export class World {
       this.scars.count = Math.min(this.scar, 88);
       this.scars.instanceMatrix.needsUpdate = true;
     }
-    for (let i = 0; i < (reduced ? 2 : e.hit ? 10 : 7); i++) {
-      const c = e.hit && !reduced ? 0x93211b : i < 3 && !reduced ? 0xffc86f : 0xbfb6a3;
+    for (let i = 0; i < (reduced ? 2 : e.surface === 'cabinet' ? 18 : e.hit ? 10 : 7); i++) {
+      const c =
+        e.hit && !reduced
+          ? 0x93211b
+          : e.surface === 'cabinet' && !reduced
+            ? i % 2
+              ? 0x8aeaff
+              : 0xffd75e
+            : i < 3 && !reduced
+              ? 0xffc86f
+              : 0xbfb6a3;
       const k = (this.pi++ % 112) * 10;
       this.particles.set(
         [
@@ -400,6 +420,16 @@ export class World {
     this.floor.visible = true;
     u.mirrorPower.value = 1;
   }
+  inBlackout(p) {
+    if (!this.harbor || !this.powerOff || p.y >= 6.36) return false;
+    const b = nearBuilding(p.x, p.z);
+    return !!(
+      b &&
+      this.powerOff & (1 << b.id) &&
+      Math.abs(b.x - p.x) < b.w * 0.5 &&
+      Math.abs(b.z - p.z) < b.d * 0.5
+    );
+  }
   draw(dt, me, players, inp, running, reduced) {
     if (!running || !me) return;
     ++this.frame;
@@ -444,6 +474,23 @@ export class World {
     if (Math.abs(cam.fov - fov) > 0.01) {
       cam.fov = fov;
       cam.updateProjectionMatrix();
+    }
+    if (this.harbor) {
+      const glow = this.floor.userData.interior.flash;
+      if (glow) {
+        glow.w = reduced || glow.w < 0.01 ? 0 : glow.w * Math.exp(-dt * 19);
+        if (!reduced && this.flash > 0) {
+          const d = 0.69 * Math.cos(inp.pitch);
+          glow.set(
+            me.x - Math.sin(inp.yaw) * d,
+            cam.position.y - 0.11 + 0.69 * Math.sin(inp.pitch),
+            me.z - Math.cos(inp.yaw) * d,
+            Math.min(1, this.flash * 28) * (me.build?.[3] === '2' ? 0.18 : 1),
+          );
+          this.harbor.disturb();
+        }
+      }
+      this.harbor.tick(dt, reduced);
     }
     this.updateWeapon(dt, me, inp, reduced, t, movement);
     this.kick *= Math.exp(-17 * dt);
@@ -494,8 +541,12 @@ export class World {
         actor.rotation.y = p.yaw;
         u.life = p.life;
       }
-      pos.x = damp(pos.x, p.x, 18, dt);
-      pos.z = damp(pos.z, p.z, 18, dt);
+      // Correct the interpolation lag for moving actors. A short, bounded
+      // lead decays on packet loss and never advances a body for a full gap.
+      const lead =
+        !p.disconnected && p.hp > 0 ? Math.max(0, Math.min(0.044, 0.11 - (this.packetAge || 0))) : 0;
+      pos.x = damp(pos.x, p.x + lead * (p.vx || 0), 18, dt);
+      pos.z = damp(pos.z, p.z + lead * (p.vz || 0), 18, dt);
       actor.rotation.y += angle(p.yaw - actor.rotation.y) * (1 - Math.exp(-dt * 17));
       // Keep tracking every body, but skin only visible poses. At long range
       // interpolate the world transform every frame and amortize bone updates.

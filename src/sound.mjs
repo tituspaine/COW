@@ -341,7 +341,7 @@ export function createSound() {
         }
       }
     }
-    if (['container', 'metal', 'shutter', 'fence', 'bridge', 'truck', 'car'].includes(material)) {
+    if (['container', 'metal', 'cabinet', 'shutter', 'fence', 'bridge', 'truck', 'car'].includes(material)) {
       resonance(random(1170, 1740), 660, gain * 0.49, pan, 0.183, delay);
       play('rack', gain, 1.53, pan, 8350, delay, true);
     } else if (material === 'crate' || material === 'wood') {
@@ -363,6 +363,12 @@ export function createSound() {
     const p = (dx * Math.cos(me.yaw) - dz * Math.sin(me.yaw)) / d;
     const gain = 0.34 / (1 + d * 0.12),
       delay = d / 343;
+    if (e.type === 'outage') {
+      play('noise', gain * 0.91, 1.04, p, 6100, delay, true, 0.143);
+      play('latch', gain * 1.13, 0.66, p, 1300, delay + 0.078, true);
+      resonance(334, 53, gain * 0.56, p, 0.44, delay + 0.064);
+      return;
+    }
     if (e.type === 'fall') {
       play('noise', gain, 0.83, p, 390, delay, true, 0.22);
       impact(gain * 0.35, 84, 0.136, delay);

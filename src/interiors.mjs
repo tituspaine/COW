@@ -9,6 +9,34 @@ const RUN = 4.8,
 export const BREAKABLES = [];
 export const BUILDINGS = [];
 export const BASEMENTS = [];
+// Electrical panels sit inside the wall's player clearance. Bullets hit
+// their actual face, while the partitions remain the movement blockers.
+function panelLayout(b) {
+  const result = [];
+  const radius = b.w / 2;
+  for (let floor = b.basement ? -LEVEL : 0; floor < b.h; floor += LEVEL) {
+    for (const side of [-1, 1]) {
+      const main = floor === 0 && side === -Math.sign(b.z);
+      const fitted =
+        main || floor < 0 || b.x < -45 || (b.id + Math.sign(floor) + (side > 0 ? 1 : 0)) % 3 !== 1;
+      if (!fitted) continue;
+      const electric = main || floor < 0 || b.x < -45 || b.id % 3 === 1;
+      result.push({
+        kind: electric ? 'cabinet' : 'bookcase',
+        building: b.id,
+        side,
+        floor,
+        x: b.x + (radius + 0.87) * 0.5,
+        y: floor + (electric ? 0.32 : 0.095),
+        z: b.z + side * 0.128,
+        w: Math.min(2.53, radius - 1.59),
+        h: electric ? 2.07 : 2.49,
+        d: 0.1,
+      });
+    }
+  }
+  return result;
+}
 // Preserve the original six address and break IDs before adding the
 // freight depots, north and south market streets and the custom houses.
 const mirrored = (plots) => [-1, 1].flatMap((side) => plots.map(([x, z, w, d]) => [x, z * side, w, d]));
@@ -40,6 +68,7 @@ for (const [x, z, w, d] of addresses) {
     left = shaft - STAIR_WIDTH / 2,
     right = shaft + STAIR_WIDTH / 2;
   const building = { id: BUILDINGS.length, x, z, w, d, h, basement, pieces, stairX: x + shaft };
+  building.panels = panelLayout(building);
   BUILDINGS.push(building);
   if (basement) BASEMENTS.push({ x, z, w, d });
   function add(kind, cx, y, cz, width, height, depth) {
@@ -172,7 +201,9 @@ function volume(parts) {
   }
   return v;
 }
-const cityTree = volume(BUILDINGS.flatMap((b) => b.pieces));
+const cityTree = volume(
+  BUILDINGS.flatMap((b) => b.pieces.concat(b.panels.filter((p) => p.kind === 'cabinet'))),
+);
 
 const broken = (map, s) => s.breakId !== undefined && map.broken?.includes(s.breakId);
 const broadFoot = (s) => s.kind !== 'floor' && s.kind !== 'step';

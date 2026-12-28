@@ -20,7 +20,13 @@ function step() {
 self.onmessage = ({ data: m }) => {
   if (m.type === 'start') {
     clearInterval(timer);
-    match = createMatch(m.map, m.solo === true ? 'solo' : 'offline', 5, m.rule, m.difficulty);
+    match = createMatch(
+      m.map,
+      m.solo === true ? 'solo' : 'offline',
+      m.stress && m.rule === 'district' ? 23 : 5,
+      m.rule,
+      m.difficulty,
+    );
     addPlayer(match, id, m.name, m.weapon, false, undefined, m.builds);
     syncBots(match);
     paused = false;

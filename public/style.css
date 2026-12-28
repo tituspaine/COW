@@ -2020,3 +2020,66 @@ p {
     gap: 6px;
   }
 }
+#deviceTest {
+  width: min(530px, 95vw);
+  color: var(--white);
+  margin: auto;
+  padding: clamp(15px, 3vw, 24px);
+  max-height: 92dvh;
+  overflow-y: auto;
+}
+#deviceTest::backdrop {
+  background: rgba(3, 10, 13, 0.76);
+}
+#deviceTest small,
+#testClock {
+  color: var(--lime);
+}
+#deviceTest h2 {
+  font-size: clamp(24px, 5vw, 34px);
+  margin: 4px 0 8px;
+}
+#deviceTest p {
+  line-height: 1.46;
+  margin: 9px 0;
+  font-size: 14px;
+}
+#deviceTest .testActions {
+  display: flex;
+  gap: 7px;
+  margin: 14px 0 0;
+}
+#deviceTest .testActions button {
+  width: auto;
+  flex: 1;
+  margin: 0;
+  font-size: 18px;
+  min-height: 46px;
+  justify-content: center;
+  padding: 6px;
+}
+#deviceTest .testExit {
+  display: block;
+  margin: 8px auto 0;
+  padding: 6px 25px;
+  color: #dce2e4;
+  font-size: 16px;
+}
+#reportDetail {
+  white-space: pre-wrap;
+  font:
+    12px/1.6 ui-monospace,
+    monospace;
+  color: #e2edea;
+  user-select: text;
+  -webkit-user-select: text;
+}
+@media (max-height: 400px) {
+  #deviceTest p {
+    font-size: 13px;
+    line-height: 1.3;
+  }
+  #deviceTest .testActions {
+    margin-top: 8px;
+  }
+}

@@ -289,7 +289,8 @@ function ground(scene, snow, map, sky, hue) {
   } else geo = new T.PlaneGeometry(110, 110);
   geo.rotateX(-Math.PI / 2);
   let o = new T.Mesh(geo, mat);
-  o.renderOrder = -2;
+  // Opaque walls establish depth before the wet pavement shader.
+  o.renderOrder = map === MAPS.crossing ? 2 : -2;
   scene.add(o);
   return o;
 }
@@ -320,6 +321,12 @@ export function terrain(scene, name) {
   let atlas = quay ? terminals() : signAtlas(snow),
     batches = new Map();
   function face(tex, color, verts, n, uv, light = 1) {
+    // Partition small painted fittings into city blocks. The camera can
+    // reject the opposite end of the island with a single frustum test.
+    if (quay && !tex) {
+      const [x, , z] = verts[0];
+      tex = '@' + Math.floor((x + 85) / 32) + '.' + Math.floor((z + 73) / 36);
+    }
     let b = batches.get(tex);
     if (!b) {
       b = { v: [], t: [], uv: [], ix: [] };
@@ -702,7 +709,8 @@ export function terrain(scene, name) {
   }
   for (const [keyName, b] of batches) {
     const ferry = keyName.startsWith('boat'),
-      tex = ferry ? keyName.slice(4) : keyName;
+      key = ferry ? keyName.slice(4) : keyName,
+      tex = key.startsWith('@') ? '' : key;
     let geo = new T.BufferGeometry();
     for (let [key, attr, num] of [
       ['position', b.v, 3],

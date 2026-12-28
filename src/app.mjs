@@ -1,3 +1,4 @@
+import { installTest } from './device.mjs';
 import { createRankings } from './rankings.mjs';
 import { stats } from './armory.mjs';
 import { BUILDINGS, CITY } from './interiors.mjs';
@@ -260,20 +261,44 @@ $('safe').onclick = () => {
   $('reduced').checked = true;
   $('safe').textContent = 'Reduced effects enabled';
 };
+let beforeTest = null;
+const deviceTest = installTest({
+  version: VERSION,
+  quality: () => prefs.quality,
+  start() {
+    if (running) return;
+    beforeTest = { mode, map: mapName, rule };
+    $('arena').value = 'crossing';
+    $('rules').value = 'district';
+    mode = 'offline';
+    menuChange();
+    audio.init(prefs.sfx);
+    start();
+  },
+  finish() {
+    leave();
+  },
+});
+function checkInvite() {
+  if (urlParams.get('check') === 'iphone') deviceTest.ask();
+}
 $('accept').onclick = () => {
   if (!$('age').checked) return;
   set('ageConfirmed', true);
   show('warning', false);
   show('menu');
   menuChange();
+  checkInvite();
 };
 if (get('ageConfirmed', false)) {
   show('warning', false);
   show('menu');
   menuChange();
+  checkInvite();
 }
 function settings() {
   show('checkVoice', !running);
+  show('phoneCheck', !running);
   resetInput();
   show('settingsPanel');
   document.exitPointerLock?.();
@@ -377,6 +402,7 @@ function start() {
   show('perf', prefs.stats);
   show('voice', mode === 'online');
   show('chatButton', mode === 'online');
+  show('location', !deviceTest.active());
   setText('location', MAPS[mapName].name.toUpperCase());
   setText('net', mode === 'online' ? 'CONNECTING' : 'PRACTICE');
   $('voice').disabled = true;
@@ -426,6 +452,7 @@ function start() {
         };
         offlineWorker.postMessage({
           type: 'start',
+          stress: deviceTest.active(),
           name,
           map: mapName,
           weapon,
@@ -442,6 +469,14 @@ function start() {
   });
 }
 function leave(message = '') {
+  if (beforeTest) {
+    mode = beforeTest.mode;
+    $('rules').value = beforeTest.rule;
+    $('arena').value = beforeTest.map;
+    beforeTest = null;
+    deviceTest.reset();
+    menuChange();
+  }
   session++;
   clearInterval(inputTimer);
   running = false;
@@ -624,6 +659,12 @@ function receive(s) {
       if (e.hit === id) {
         const theta = Math.atan2(e.x - me.x, me.z - e.z) + inp.yaw;
         $('bearing').style.transform = 'rotate(' + theta + 'rad)';
+      }
+    } else if (e.type === 'outage') {
+      audio.structure(e, viewer);
+      if (e.id === id || Math.hypot(e.x - viewer.x, e.z - viewer.z) < 7) {
+        hitTime = now + 1040;
+        setText('confirm', 'POWER CUT');
       }
     } else if (e.type === 'pickup' && e.id === id) {
       hitTime = now + 970;
@@ -892,6 +933,7 @@ function togglePause() {
     show('scorePanel', false);
     return;
   }
+  deviceTest.pause();
   paused = !paused;
   offlineWorker?.postMessage({ type: 'pause', value: paused });
   resetInput();
@@ -1071,6 +1113,7 @@ let joy = null,
 const pad = $('pad'),
   joyEl = $('joystick');
 function joystick(e) {
+  deviceTest.touch();
   let dx = e.clientX - ox,
     dy = e.clientY - oy,
     l = Math.hypot(dx, dy),
@@ -1117,6 +1160,7 @@ function dragTarget(action) {
   el.onpointerdown = (e) => {
     e.preventDefault();
     if (!active() || !me || me.hp <= 0 || drags.has(e.pointerId)) return;
+    deviceTest.touch();
     drags.set(e.pointerId, { action, t: e.timeStamp, x: e.clientX, y: e.clientY });
     el.setPointerCapture(e.pointerId);
     if (action === 'fire' || action === 'hip') startFire();
@@ -1131,6 +1175,7 @@ function dragTarget(action) {
   el.onpointermove = (e) => {
     const p = drags.get(e.pointerId);
     if (!p || p.action !== action) return;
+    deviceTest.touch();
     const dx = e.clientX - p.x,
       dy = e.clientY - p.y;
     if (dx || dy) look(dx, dy, true, e.timeStamp - p.t);
@@ -1280,8 +1325,13 @@ function frame(now) {
   }
   sample();
   while (localShots.length && now - localShots[0] > Math.min(1100, 220 + ping * 1.3)) localShots.shift();
-  if (inp.fire) feedback(now);
-  if (predicted && me.hp > 0 && active() && !roundState.finished) move(predicted, inp, layout, dt);
+  world.packetAge = Math.max(0, now - netAt) * 0.001;
+  const interrupted = mode === 'online' && world.packetAge > 0.28;
+  if (interrupted && world.packetAge < 4.9)
+    setText('net', 'SIGNAL DELAY  ·  ' + Math.round(world.packetAge * 1000) + 'ms');
+  if (!interrupted && inp.fire) feedback(now);
+  if (!interrupted && predicted && me.hp > 0 && active() && !roundState.finished)
+    move(predicted, inp, layout, dt);
   const view = predicted || me;
   if (watch) {
     const alpha = 1 - Math.exp(-22 * dt);
@@ -1319,6 +1369,7 @@ function frame(now) {
   renderFeed();
   miniMap(now);
   markers(lens);
+  if (deviceTest.active()) deviceTest.sample(now, roundState.finished > 0);
 }
 requestAnimationFrame(frame);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

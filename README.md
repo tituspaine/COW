@@ -1,6 +1,6 @@
 # COW Mobile
 
-[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.5.0
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.5.1
 
 An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The service worker downloads all three maps and the game shell for offline practice. Allow the first installation to finish before going offline.
 
@@ -74,3 +74,15 @@ node scripts/deploy.mjs
 ```
 
 See [asset credits](third-party/ASSETS.md) and the repository license.
+
+## District lighting and device tests
+
+Each of the 22 buildings has at least one shootable electrical cabinet. A shot to its panel cuts the building's power, including exterior lamps, for everyone in the round. The electrical panel still stops shots. Daylight and brief local muzzle lighting give players a way to read the room. These circuits reset with the other damage at the start of a round.
+
+[Check performance on this device](https://cow-mobile.tituspainework.workers.dev/?check=iphone) opens a choice of a 60-second test and a full District practice round. Play normally with 23 simulated opponents and allies. This puts the entire simulation on the same device, which differs from online play. The report compares the first and last ten seconds, average frame rate, long frames, the 95th percentile of frame intervals, and touch-handler to draw-submission time. It excludes pauses and background time. Touch samples do not include the touchscreen, browser dispatch delay or display scanout. No report is sent to the server. Use Copy results to save or share it manually.
+
+### Renderer captures from 0.5.1
+
+These are real frames rendered from scripted camera positions in desktop Chromium with the HUD hidden. The upper row shows power on and off. The lower row shows a shot in the dark and a roof view. [View the interior](docs/district-interior.jpg) or [look across the district](docs/district-roof.jpg) at the captured resolution.
+
+![Indoor lighting and the view over the ferry terminal](docs/district-lighting.jpg)
