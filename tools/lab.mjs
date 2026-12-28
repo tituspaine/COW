@@ -1,5 +1,6 @@
 // Renders the real world from fixed cameras, without a match. Used only by
 // tools/shots.mjs. It is never part of the published build.
+import { loadOperators } from '../src/operator.mjs';
 import { World } from '../src/world.mjs';
 import { createMatch, addPlayer, snapshot, MAPS, matchMap } from '../src/sim.mjs';
 const V = (map, x, z, yaw, pitch = 0, extra = {}) => ({ map, x, z, yaw, pitch, ...extra });
@@ -13,12 +14,24 @@ export const views = {
   docks: V('harbor', -2, 34, 0.35, 0.05),
   snow: V('meridian', -2, 34, 0.25, 0.04),
   soldier: V('crossing', 0, 31, 0, -0.1, { squad: true, near: true, bare: true }),
+  face: V('crossing', 0.12, 28.3, 0, -0.06, { squad: true, near: true, bare: true, zoom: 40 }),
+  range: V('harbor', -29, 37, 0.1, -0.03, { squad: true, bare: false }),
+  rook: V('crossing', 0, 34, 0, 0.02, { weapon: 'ROOK' }),
+  rookads: V('crossing', 0, 34, 0, 0.02, { weapon: 'ROOK', aim: true }),
+  toss: V('crossing', 0, 34, 0, 0.02, { key: 'throwing', act: [0.53, 0.5, 0.47, 0.44, 0.41] }),
+  mako: V('crossing', 0, 34, 0, 0.02, { weapon: 'MAKO' }),
+  wasp: V('crossing', 0, 34, 0, 0.02, { weapon: 'WASP' }),
+  load: V('crossing', 0, 34, 0, 0.02, { reload: 18 }),
+  feet: V('crossing', 0, 31, 0, -1.2, { stride: 3.4 }),
+  low: V('crossing', 0, 31, 0, -0.72),
+  down: V('crossing', 0, 31, 0, -1.05),
   squad: V('crossing', 0, 31, 0, 0, { squad: true }),
 };
 let world;
 window.shoot = async (name, quality = 'high') => {
   const v = views[name];
   world ??= new World(document.getElementById('world'), quality);
+  await loadOperators();
   if (world.mapName !== v.map) {
     world.build(v.map);
     world.setRule('district');
@@ -41,8 +54,17 @@ window.shoot = async (name, quality = 'high') => {
     me = s.players.find((p) => p.id === 'me');
   world.zoneState(s.zone);
   const inp = { x: 0, z: 0, yaw: v.yaw, pitch: v.pitch, aim: !!v.aim, fire: false };
-  world.motion && (world.motion.draw = 0);
+  if (v.weapon) me.weapon = v.weapon;
+  if (v.stride) me.vz = -v.stride;
   for (let i = 0; i < 26; i++) world.draw(0.05, me, s.players, inp, true, false);
+  if (v.act) {
+    world.throwKind = 'frag';
+    for (const left of v.act) {
+      me[v.key] = left;
+      world.draw(0.03, me, s.players, inp, true, false);
+    }
+  }
+  else if (v.reload) for (let k = 0; k < v.reload; k++) { me.reloading = 2.1 - k * 0.05; world.draw(0.05, me, s.players, inp, true, false); }
   const r = world.renderer;
   r.info.autoReset = false;
   r.info.reset();
@@ -74,6 +96,71 @@ window.burst = async (kind, times) => {
     while (t < at) {
       world.draw(1 / 60, me, s.players, inp, true, false);
       t += 1 / 60;
+    }
+    out.push(world.renderer.domElement.toDataURL('image/jpeg', 0.9));
+  }
+  return out;
+};
+// Raw weapon geometry for tools/soldier: baked into the third-person model.
+window.exportGun = (id) => {
+  world ??= new World(document.getElementById('world'), 'high');
+  world.weaponScene || world.build('harbor');
+  world.buildWeapon(id, '0000000');
+  const { root, magazine, hand, sight } = world.gear,
+    skip = new Set([hand, root.userData.right, ...world.gear.shells, world.gear.flash]),
+    out = [];
+  root.updateMatrixWorld(true);
+  const inverse = root.matrixWorld.clone().invert();
+  const walk = (o, part) => {
+    if (skip.has(o)) return;
+    if (o === magazine) part = 'mag';
+    const g = o.isMesh && o.geometry;
+    if (g && g.attributes.finish) {
+      const m = inverse.clone().multiply(o.matrixWorld),
+        p = g.attributes.position.clone().applyMatrix4(m);
+      out.push({ part, p: [...p.array].map((x) => +x.toFixed(5)), c: [...g.attributes.color.array].map((x) => +x.toFixed(4)), f: [...g.attributes.finish.array].map((x) => +x.toFixed(2)), i: [...g.index.array] });
+    }
+    for (const c of o.children) walk(c, part);
+  };
+  walk(root, 'gun');
+  return out;
+};
+// Movement strips: walk, sprint, crouch, slide, jump, reload, death.
+window.reel = async (kind, times) => {
+  await window.shoot('street');
+  const m = createMatch('crossing', 'offline', 0, 'district'),
+    a = addPlayer(m, 'me', 'Me');
+  Object.assign(a, { x: 0, z: 31, protect: 0 });
+  const b = addPlayer(m, 'p', 'P', 'VELA', false, 1);
+  Object.assign(b, { x: kind === 'death' ? 0.4 : 0, z: kind === 'death' ? 28.4 : 27.7, yaw: Math.PI / 2 + (kind === 'death' ? 0.5 : 0), protect: 0 });
+  world.weaponRig.visible = false;
+  const s = snapshot(m),
+    me = s.players[0],
+    p = s.players[1],
+    inp = { x: 0, z: 0, yaw: 0, pitch: kind === 'death' ? -0.42 : -0.18, aim: false, fire: false },
+    out = [];
+  let t = 0;
+  const speed = { walk: 2.6, sprint: 6.2, crouch: 1.6, slide: 6, strafe: 3, back: 2.6 }[kind] || 0;
+  if (kind === 'sprint') p.sprint = true;
+  if (kind === 'crouch') p.crouch = true;
+  for (const at of times) {
+    while (t < at) {
+      const dt = 1 / 30;
+      if (kind === 'strafe') p.vz = speed;
+      else p.vx = kind === 'back' ? speed : -speed;
+      p.grounded = true;
+      if (kind === 'slide') p.slide = 0.5;
+      if (kind === 'jump') {
+        const h = t % 1;
+        p.y = Math.max(0, 4.6 * h - 6 * h * h);
+        p.vy = 4.6 - 12 * h;
+        p.grounded = p.y <= 0;
+      }
+      if (kind === 'reload') p.reloading = Math.max(0, 2.1 - t);
+      if (kind === 'death' && t > 0.15) p.hp = 0;
+      world.weaponRig.visible = false;
+      world.draw(dt, me, s.players, inp, true, false);
+      t += dt;
     }
     out.push(world.renderer.domElement.toDataURL('image/jpeg', 0.9));
   }

@@ -1,8 +1,15 @@
 # COW Mobile
 
-[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.9.0
+[Play the web alpha](https://cow-mobile.tituspainework.workers.dev/) · 0.10.0
 
 An original first-person mobile shooter for WebGL 2 browsers. Open in Safari, select a callsign and turn the phone landscape. A first launch asks for adult acknowledgment. The game shell installs first. Each map is saved for offline practice the first time you play it.
+
+## 0.10.0 operators
+
+- Soldiers rebuilt from a CC0 human body with simulated cloth, plate carrier, helmet, goggles, boots and gloves, baked to one 16k-triangle mesh with a 3k distant version.
+- Soldiers carry reduced copies of the real first-person weapons.
+- First-person sleeves, gloves and watch come from the same model. Look down to see your own legs and boots.
+- Bodies settle on the ground when they fall.
 
 ## 0.9.0 arsenal and lobby
 

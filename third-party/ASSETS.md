@@ -70,3 +70,11 @@ The facades.webp atlas uses [CC0](https://polyhaven.com/license) materials from 
 ## Footsteps and impacts
 
 strides.mp3 packs 28 trimmed CC0 effects. Kenney created [Impact Sounds](https://kenney.nl/assets/impact-sounds) and [RPG Audio](https://kenney.nl/assets/rpg-audio), sourced through Boyquotes' [Impact](https://github.com/Boyquotes/kenney-impact-sounds-for-godot/tree/999dd1684873f8b020a3aa5b26e713da21688924) and [RPG](https://github.com/Boyquotes/kenney-rpg-audio-for-godot/tree/22eb79bb843bbcadcaa6ed119353a33265ffad11) archives. The wood, mud and gravel recordings by TinyWorlds and the sand footsteps by Fantozzi came from [Footfall](https://github.com/sh-ayu/Footfall/blob/2b1c5107307a1c9a51569feec51f9bc88711b083/resource_packs/FootfallSounds/CREDITS.md).
+
+## Operator model
+
+`public/soldier.bin`, `soldier-*.webp` and `arms-*.webp` are built by `tools/soldier`.
+The body underneath is the MakeHuman base mesh and targets from
+https://github.com/makehumancommunity/mpfb2, released under CC0 1.0. Uniform,
+equipment, folds, paint and hand poses were made for COW. Fabric grain is
+sampled from the project's own `field.webp`.

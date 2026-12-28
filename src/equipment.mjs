@@ -1,6 +1,7 @@
 import { cadence as strideRate, samplePose } from './motion.mjs';
 // Local-space geometry is batched by moving part. A rig is reused on subsequent spawns.
 import * as T from 'three';
+import { armGeometry, armMaterial, operatorFigure, operatorMaterial, operatorsReady } from './operator.mjs';
 import { cleanBuild, stats } from './armory.mjs';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { WEAPONS, angle, clamp } from './sim.mjs';
@@ -650,7 +651,7 @@ function sidearmHands(parent) {
   right.tube(leather, [0.046, -0.066, -0.056], [0.041, -0.054, -0.113], 0.013, 0.012);
   right.tube(rubber, [0.041, -0.054, -0.113], [0.006, -0.048, -0.116], 0.012, 0.01);
   right.tube(leather, [0.012, -0.071, -0.012], [-0.032, -0.051, -0.058], 0.019, 0.016);
-  right.mesh(parent);
+  right.mesh((parent.userData.right = group(parent)));
   const g = group(parent, 0, 0, 0);
   sleeve(left, [-0.061, -0.108, -0.006], [-0.258, -0.296, 0.312], 0.05);
   left.orb(0x5b553e, -0.045, -0.096, -0.065, 0.041, 0.054, 0.064, [0.15, 0.54, -0.27]);
@@ -1033,7 +1034,7 @@ function hands(parent, id) {
   right.tube(charcoal, [0.042, -0.063, -0.115], [0.006, -0.063, -0.121], 0.012, 0.011);
   right.tube(leather, [0.018, -0.079, -0.024], [-0.042, -0.06, -0.064], 0.019, 0.016);
   right.orb(olive, -0.038, -0.057, -0.066, 0.016, 0.018, 0.021);
-  right.mesh(parent);
+  right.mesh((parent.userData.right = group(parent)));
   return g;
 }
 // The same body mesh is used in the hand and on the server-driven trajectory.
@@ -1146,6 +1147,16 @@ function actionFrame(world, dt, me, root, hand, sight, m, reduced) {
   const melee = actionClock(m, 'strike', me.melee, dt),
     casting = actionClock(m, 'toss', me.throwing, dt);
   const rig = (world.glove ??= actionGlove(world.weaponScene));
+  if (operatorsReady() && rig.team !== (me.team ? 1 : 0)) {
+    rig.team = me.team ? 1 : 0;
+    if (rig.arm) rig.arm.geometry.dispose();
+    for (const old of [...rig.root.children]) if (!rig.props.includes(old)) rig.root.remove(old);
+    rig.arm = new T.Mesh(armGeometry('left', rig.team), armMaterial(surface()));
+    placeAround(rig.arm, PALM, [-0.004, -0.028, 0.004], [0.5, 0.35, -0.35]);
+    rig.arm.frustumCulled = false;
+    rig.root.add(rig.arm);
+    for (const prop of rig.props) prop.position.set(-0.002, 0.012, -0.006);
+  }
   rig.root.visible = false;
   hand.visible = true;
   if (!(melee || casting) || me.hp <= 0) return;
@@ -1188,6 +1199,32 @@ function actionFrame(world, dt, me, root, hand, sight, m, reduced) {
   for (const prop of rig.props) prop.visible = toss && time < release && prop.userData.kind === holding;
 }
 
+const PALM = [-0.012, -0.058, -0.341];
+// Moves a hand so that one point of it lands on a target, turned in place.
+function placeAround(arm, from, to, turn) {
+  arm.rotation.set(...turn);
+  arm.position.set(...from).applyEuler(arm.rotation).negate().add(neutral.set(...to));
+}
+function dress(root, hand, rest, team, pistol) {
+  if (!operatorsReady() || !hand || root.userData.dressed === team) return;
+  root.userData.dressed = team;
+  const right = root.userData.right;
+  for (const [holder, side, shift] of [[hand, 'left', rest], [right, 'right', 0]]) {
+    if (!holder) continue;
+    for (const old of [...holder.children]) {
+      holder.remove(old);
+      old.geometry?.dispose();
+    }
+    const arm = new T.Mesh(armGeometry(side, team), armMaterial(surface()));
+    if (pistol) {
+      placeAround(arm, ...(side === 'left' ? [PALM, [-0.022, -0.158, -0.074], [0.34, 0.42, -0.42]] : [[0.004, -0.1, -0.068], [0.002, -0.098, -0.05], [0.26, 0, 0]]));
+    } else
+    // The support hand rides its own group, so its origin moves to the grip.
+    if (side === 'left') arm.position.z = 0.341;
+    arm.frustumCulled = false;
+    holder.add(arm);
+  }
+}
 function createRig(id, build) {
   const root = new T.Group(),
     { sight, muzzle, magazine, handle: slide } = receiver(root, id, build),
@@ -1354,6 +1391,7 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
   if (this.gear.id !== me.weapon && WEAPONS[me.weapon]) this.buildWeapon(me.weapon, me.build);
   const { root, id, sight, hand, magazine, handle, rest, flash, gun, build } = this.gear,
     m = this.motion;
+  dress(root, hand, rest, me.team ? 1 : 0, id === 'ROOK');
   const reload = me.reloading > 0 ? 1 - me.reloading / gun.reload : 0;
   m.loaded = reload ? max(reload, min(reload + 0.032, m.loaded + dt / gun.reload)) : 0;
   const r = m.loaded,
@@ -1583,6 +1621,7 @@ function updateWeapon(dt, me, i, reduced, t, movement) {
 const figureCache = new Map();
 let actorMat, unlitMat;
 function fieldMaterial() {
+  if (operatorsReady()) return operatorMaterial();
   if (actorMat) return actorMat;
   // All operators share one mipmapped atlas. Bake neutral fabric values and
   // adjust the light response in vertex colors, leaving faces in sRGB.
@@ -1731,6 +1770,7 @@ const bind = [
   [2, 0, 1.655, -0.092], // optional wraparound lenses
 ];
 function figure(team, id, distant = false, faceIndex = 0) {
+  if (operatorsReady()) return operatorFigure(team, id, distant, faceIndex);
   const key = [team, id, distant, faceIndex].join('.');
   if (figureCache.has(key)) return figureCache.get(key);
   // Both faces occur on either side. Only UVs differ. Share the larger vertex
@@ -2326,7 +2366,7 @@ function makeActor(p) {
   // Vary silhouettes without moving eyes or feet away from the hit volumes.
   const identity = sin(seed * 31.177);
   model.scale.set(1 + identity * 0.071, 1 + identity * 0.007, 1 + cos(seed * 12.32) * 0.034);
-  bones[19].scale.setScalar(seed % 4 === 1 ? 1 : 0.001);
+  bones[19].scale.setScalar((seed % 4 === 1) !== operatorsReady() ? 1 : 0.001);
   const shade = shadow(a);
   a.userData = {
     model,
@@ -2397,7 +2437,7 @@ function placeArm(b, left, reach, pull, run, fall, pistol, action) {
   else wristAt.set(0.096, -0.091, -0.28);
   wristAt.applyQuaternion(gun.quaternion).add(gun.position);
   if (left && action) wristAt.lerp(neutral.set(-0.175 + 0.069 * action, 0.49 + 0.18 * action, -0.61), action);
-  if (fall > 0 && left) wristAt.lerp(neutral.set(-0.28, -0.05, 0.08), fall);
+  if (fall > 0 && left) wristAt.lerp(neutral.set(-0.47, 0.16, 0.13), fall);
   armDir.subVectors(wristAt, upper.position);
   const l1 = fore.position.length(),
     l2 = wrist.position.length();
@@ -2417,7 +2457,8 @@ function placeArm(b, left, reach, pull, run, fall, pistol, action) {
   wrist.quaternion.multiplyQuaternions(inverse.copy(globalForearm).invert(), gun.quaternion);
 }
 function updateActor(dt, a, p, t) {
-  if (this.inBlackout?.(p) && !(p.firing > 0)) {
+  if (operatorsReady()) a.userData.model.material = operatorMaterial(this.inBlackout?.(p) && !(p.firing > 0));
+  else if (this.inBlackout?.(p) && !(p.firing > 0)) {
     if (!unlitMat) {
       unlitMat = shared(fieldMaterial().clone());
       unlitMat.color.setRGB(0.16, 0.24, 0.33);
@@ -2435,7 +2476,8 @@ function updateActor(dt, a, p, t) {
   const pixels =
     (0.93 * this.renderer.domElement.height * this.camera.projectionMatrix.elements[5]) / distance;
   const distant = pixels < (u.distant ? 107 : 82);
-  if (u.team !== p.team || u.weapon !== p.weapon || !!u.distant !== distant) {
+  if (u.team !== p.team || u.weapon !== p.weapon || !!u.distant !== distant || u.sculpted !== operatorsReady()) {
+    u.sculpted = operatorsReady();
     u.team = p.team;
     u.weapon = p.weapon;
     u.distant = distant;
@@ -2535,7 +2577,7 @@ function updateActor(dt, a, p, t) {
   const scan = sin(t * 1.53 + u.breath) * 0.083 + sin(t * 0.62 + u.breath) * 0.136;
   b[0].position.set(
     -0.032 * weight + 0.038 * stagger + 0.019 * shift,
-    hip + (0.165 - hip) * fall - 0.193 * collapse + 0.026 * jolt,
+    hip + (0.118 - hip) * fall - 0.193 * collapse + 0.026 * jolt,
     0.091 * duck * (1 - fall) + 0.09 * collapse,
   );
   b[1].position.y = 0.047 + 0.0038 * breathing;
@@ -2556,7 +2598,7 @@ function updateActor(dt, a, p, t) {
       0.104 * run +
       0.14 * slider +
       0.12 * u.hit +
-      1.6 * fall -
+      (1.38 - 0.1 * u.identity) * fall -
       0.09 * collapse -
       0.08 * jolt,
     -wind +
@@ -2576,7 +2618,7 @@ function updateActor(dt, a, p, t) {
       0.018 * headBob +
       0.14 * duck +
       u.tilt * 0.76 +
-      0.27 * fall -
+      0.42 * fall -
       0.2 * collapse +
       0.121 * jolt -
       0.16 * reload -
@@ -2594,18 +2636,18 @@ function updateActor(dt, a, p, t) {
       0.054 * u.fire -
       0.49 * run +
       0.27 * reload -
-      1.46 * fall +
+      1.2 * fall +
       0.1 * settle,
-    0.22 * reload + 0.36 * run + 0.135 * run * sin(u.walk) + wind * 0.68 + 0.074 * casual - cant * 0.12,
+    0.22 * reload + 0.36 * run + 0.135 * run * sin(u.walk) + wind * 0.68 + 0.074 * casual - cant * 0.12 + 0.62 * settle,
     -0.52 * reload - 0.69 * stagger - 0.117 * run * sin(u.walk) - 0.129 * casual - 0.31 * run,
   );
   b[3].position.z = 0.013 + 0.018 * moveCycle * run + 0.036 * u.fire * gun.recoil;
-  b[3].position.x = 0.14 * settle + 0.016 * fall - 0.047 * u.sight + 0.031 * moveCycle * run + 0.009 * shift;
+  b[3].position.x = 0.3 * settle + 0.016 * fall - 0.047 * u.sight + 0.031 * moveCycle * run + 0.009 * shift;
   b[3].position.y =
     0.438 -
     0.047 * casual -
     0.044 * run -
-    0.067 * settle -
+    0.2 * settle -
     0.037 * fall +
     0.082 * u.sight +
     0.004 * breathing +
@@ -2617,7 +2659,8 @@ function updateActor(dt, a, p, t) {
   const sight = p.build?.[4],
     tip = p.build?.[3],
     jacket = p.build?.[1];
-  b[17].scale.set(0.77, sight === '1' ? 0.63 : 0.76, sight === '2' ? 1.62 : sight === '1' ? 0.48 : 0.93);
+  if (operatorsReady()) b[17].scale.set(1, sight === '1' ? 0.72 : 1, sight === '2' ? 1.45 : sight === '1' ? 0.7 : 1);
+  else b[17].scale.set(0.77, sight === '1' ? 0.63 : 0.76, sight === '2' ? 1.62 : sight === '1' ? 0.48 : 0.93);
   const shroud = tip === '2' ? 1.24 : 1;
   b[18].scale.set(
     shroud,
@@ -2676,15 +2719,15 @@ function updateActor(dt, a, p, t) {
     const open = Math.atan2(sideStep, vertical);
     const footTurn = -sgn * (0.106 + 0.176 * duck) - wind;
     b[j].rotation.set(
-      thigh + 0.52 * collapse + (1.7 + (leading ? 0.38 : 0.025) - thigh) * fall,
+      thigh + 0.52 * collapse + (1.5 + (leading ? 0.52 : 0.02) - thigh) * fall,
       wind * -0.35,
-      open * (1 - fall) + sgn * 0.24 * fall,
+      open * (1 - fall) + sgn * (leading ? 0.34 : 0.13) * fall,
       'ZXY',
     );
-    b[j + 1].rotation.x = -1.05 * collapse - 2 * bend * (1 - fall) - (leading ? 0.96 : 0.28) * fall;
+    b[j + 1].rotation.x = -1.05 * collapse - 2 * bend * (1 - fall) - (leading ? 1.02 : 0.05) * fall;
     b[j + 2].rotation.set(
-      (2 * bend - thigh + toe) * (1 - fall) - 0.23 * fall,
-      footTurn - 0.24 * sgn * fall,
+      (2 * bend - thigh + toe) * (1 - fall) - (leading ? 0.1 : 0.42) * fall,
+      footTurn - (leading ? 0.2 : 0.62) * sgn * fall,
       -open * (1 - fall),
       'XYZ',
     );

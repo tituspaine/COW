@@ -6,6 +6,7 @@ import * as T from 'three';
 import { stats } from './armory.mjs';
 import { angle, clamp, matchMap, MAPS, WEAPONS } from './sim.mjs';
 import { createEffects } from './effects.mjs';
+import { loadOperators, operatorBody, operatorsReady } from './operator.mjs';
 import { createFinish, WEAPON_DEPTH } from './finish.mjs';
 import { terrain, preload } from './terrain.mjs';
 import { installEquipment, throwableGeometry } from './equipment.mjs';
@@ -114,6 +115,7 @@ function smokeField(scene) {
   return mesh;
 }
 
+const PREVIEW = { x: 0, y: 0, z: 0, hp: 100, team: 0, reloading: 0, melee: 0, throwing: 0, slide: 0 };
 export class World {
   constructor(canvas, quality = 'auto') {
     const r = (this.renderer = new T.WebGLRenderer({
@@ -259,6 +261,9 @@ export class World {
     scene.add(this.weather);
   }
   async warmup(current) {
+    await Promise.race([loadOperators(), new Promise((done) => setTimeout(done, 9000))]);
+    if (!current()) return;
+    this.updateWeapon(0.001, { ...PREVIEW, weapon: this.gear.id, build: this.gear.build }, { x: 0, z: 0, yaw: 0, pitch: 0 }, true, 0, 0);
     // Keep shader compilation and the first material upload off the match clock.
     const r = this.renderer;
     const ghost = this.makeActor({
@@ -699,7 +704,7 @@ export class World {
       // The local body only contributes its silhouette. Position it from
       // predicted coordinates instead of making the shadow trail the camera.
       const self = state.id === me.id;
-      if (self && !castNearby) continue;
+      if (self && !castNearby && !(operatorsReady() && inp.pitch < -0.22)) continue;
       const p = self ? me : state;
       let actor = this.actors.get(p.id);
       if (actor && (actor.userData.team !== p.team || actor.userData.weapon !== p.weapon)) {
@@ -733,6 +738,25 @@ export class World {
       }
       if (inView) receiveSun(u.model.material, this.sunTarget.lightRig);
       actor.visible = inView && !self;
+      if (self && operatorsReady()) {
+        // Look down and your own boots, legs and rig are there.
+        if (!u.own) {
+          u.own = new T.SkinnedMesh(operatorBody(p.team ? 1 : 0), u.model.material);
+          // Detached, so the body can sit behind the camera instead of on it.
+          u.own.bindMode = 'detached';
+          u.own.updateMatrixWorld = function (force) {
+            T.Object3D.prototype.updateMatrixWorld.call(this, force);
+            this.bindMatrixInverse.copy(actor.matrixWorld).invert();
+          };
+          u.own.bind(u.model.skeleton, u.model.bindMatrix);
+          u.own.frustumCulled = false;
+          u.own.position.z = 0.17;
+          actor.add(u.own);
+        }
+        u.model.visible = u.shade.visible = false;
+        u.own.material = u.model.material;
+        actor.visible = u.own.visible = p.hp > 0 && inp.pitch < -0.22 && !(p.slide > 0);
+      }
       u.shadowOnly = self;
       u.seen = this.frame;
     }

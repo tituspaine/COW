@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { skies } from './surface.mjs';
+import { bakedFragment, bakedVertex } from './operator.mjs';
 
 // Capture only immutable geometry, once per map load. A shadow sampler
 // filters four hardware depth comparisons at the cost of one texture lookup.
@@ -143,8 +144,14 @@ export function receiveSun(material, rig) {
       skyShift: { value: rig.skyShift },
     };
     surfaces.set(material, fields);
+    const baked = material.userData.baked;
+    material.customProgramCacheKey = () => (baked ? 'operator' : 'field');
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, fields);
+      if (baked) {
+        shader.vertexShader = bakedVertex(shader.vertexShader);
+        shader.fragmentShader = 'varying float vGloss;\n' + bakedFragment(shader.fragmentShader);
+      }
       shader.vertexShader =
         'varying vec3 clothPosition,restPosition;\n' +
         shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nrestPosition=position;').replace(
@@ -205,6 +212,13 @@ export function receiveSun(material, rig) {
         reflectedLight.indirectDiffuse+=diffuseColor.rgb*skyLight(worldNormal)*.62;
         // Wet cloth and plates catch the sky at a grazing angle.
         float graze=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),4.);
+        ${baked ? `{
+          vec3 rd=reflect(-inverseTransformDirection(normalize(vViewPosition),viewMatrix),worldNormal);
+          vec2 ruv=vec2(atan(rd.z,-rd.x)*.15915494,.5+asin(clamp(rd.y,-1.,1.))*.31830989);
+          ruv.x=skyShift.z>.5?skyShift.x-ruv.x:ruv.x+skyShift.x;ruv.y-=skyShift.y;
+          vec3 mirror=textureLod(skyMap,fract(ruv),mix(7.,2.,vGloss)).rgb;
+          reflectedLight.indirectSpecular+=mix(vec3(.03),mirror*mirror,smoothstep(-.25,.12,rd.y))*vGloss*vGloss*(.1+.6*graze)*mix(.4,1.,daylight);
+        }` : ''}
         reflectedLight.indirectSpecular+=skyLight(reflect(-inverseTransformDirection(normalize(vViewPosition),viewMatrix),worldNormal))*graze*.3;
       `,
         );

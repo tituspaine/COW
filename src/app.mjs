@@ -13,6 +13,7 @@ import { MAPS, WEAPONS, VERSION, NET, move, angle, clamp, lineOfSight, matchMap 
 import { kickRecoil, restRecoil, settleRecoil } from './recoil.mjs';
 import { LETHAL, TACTICAL, readGear } from './gear.mjs';
 import { createButtons } from './buttons.mjs';
+import { loadOperators } from './operator.mjs';
 import { createLoadout } from './loadout.mjs';
 import { createLounge } from './lounge.mjs';
 import { createTimeline } from './timeline.mjs';
@@ -50,6 +51,8 @@ let prefs = {
   tiltSpeed: get('tiltSpeed', 1),
   stats: get('stats', false),
 };
+// Start early: the menu is up long before the first match.
+loadOperators();
 const gearCode = createLoadout(get, set),
   buttons = createButtons(get, set);
 const audio = createSound(),
