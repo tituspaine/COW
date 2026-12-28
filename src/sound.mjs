@@ -275,7 +275,8 @@ export function createSound() {
     limiter.attack.value = 0.003;
     limiter.release.value = 0.16;
     dry.connect(limiter);
-    limiter.connect(master);
+    veil = filter('lowpass', 20000, 0.1);
+    limiter.connect(veil).connect(master);
     master.connect(ctx.destination);
     // Reflections are shared sends rather than per-source convolutions.
     // The dry voice and chat routes remain independent of this graph.
@@ -534,10 +535,11 @@ export function createSound() {
     const rear = !local && dx * Math.sin(yaw) + dz * Math.cos(yaw) > 0;
     const transmit = !occluded ? 1 : glass ? 0.76 : timber ? 0.52 : 0.34;
     const amp = local ? 0.59 : (0.41 * transmit) / (1 + distance * 0.075);
-    const marksman = e.weapon === 'TERN',
-      compact = e.weapon === 'ARK',
+    const heavy = e.weapon === 'MAKO' || e.weapon === 'HERON',
+      marksman = heavy || e.weapon === 'TERN',
+      compact = e.weapon === 'ARK' || e.weapon === 'WASP',
       pistol = e.weapon === 'ROOK',
-      rate = (marksman ? 0.82 : pistol ? 1.34 : compact ? 1.18 : 1) * random(0.966, 1.034);
+      rate = ({ MAKO: 0.6, HERON: 0.68, WASP: 1.38 }[e.weapon] ?? (marksman ? 0.82 : pistol ? 1.34 : compact ? 1.18 : 1)) * random(0.966, 1.034);
     const delay = distance / 343,
       cutoff =
         (rear ? 0.715 : 1) *
@@ -560,6 +562,14 @@ export function createSound() {
       0.17,
       local,
     );
+    // A gunshot is a crack, a body and a tail. The tail is what the place adds.
+    const open = !inside && !occluded;
+    play('noise', amp * (heavy ? 0.85 : 0.5), heavy ? 0.6 : 0.8, pan, open ? 900 : 1700, delay + 0.03, true, open ? 0.75 : 0.3, local);
+    if (distance > 22 && !occluded) play('noise', amp * 0.75, 0.5, pan * 0.6, 320, delay + 0.09, true, 1.1);
+    if (heavy && local) {
+      play('rack', 0.2, e.weapon === 'MAKO' ? 0.86 : 1.02, 0.24, 6200, e.weapon === 'MAKO' ? 0.15 : 0.34, false, 0, true);
+      play('latch', 0.17, 0.92, 0.2, 5200, e.weapon === 'MAKO' ? 0.3 : 0.74, false, 0, true);
+    }
     if (local) {
       impact(marksman ? 0.21 : compact ? 0.082 : 0.139, marksman ? 132 : 175, marksman ? 0.218 : 0.123);
       if (marksman) {
@@ -581,10 +591,20 @@ export function createSound() {
         play('noise', 0.125, 1.1, -pan * 0.7, 8300, path / 780, false, 0.054);
     }
   }
+  // A close blast or flash dulls the world for a moment.
+  let veil = null;
+  function muffle(seconds) {
+    if (!master || !veil) return;
+    const now = ctx.currentTime;
+    veil.frequency.cancelScheduledValues(now);
+    veil.frequency.setValueAtTime(520, now);
+    veil.frequency.setValueAtTime(520, now + seconds * 0.35);
+    veil.frequency.exponentialRampToValueAtTime(20000, now + seconds);
+  }
   // Action foley follows the source, including a projectile away from its owner.
   function action(e, me) {
     if (!enabled || !playing || !me || ctx?.state !== 'running') return;
-    const far = e.type === 'blast' || e.type === 'smoke';
+    const far = ['blast', 'smoke', 'flash', 'ignite', 'douse', 'disarm'].includes(e.type);
     const own = !far && e.id === me.id;
     const x = e.x - me.x, z = e.z - me.z, d = own ? 0 : Math.hypot(x,z);
     if (!Number.isFinite(d) || d > (far ? 110 : 17)) return;
@@ -604,7 +624,24 @@ export function createSound() {
     }else if(e.type==='smoke'){
       cue('clang',.125,.83,3200);
       for(let i=0;i<4;i++)cue('noise',.144-i*.023,.87,4800,.02+i*.21,.87);
+    }else if(e.type==='mine'){
+      cue('clip',.2,1.2,5200);cue('latch',.17,1.4,6200,.13);resonance(1900,1900,.03*v,pan,.09,delay+.9);
+    }else if(e.type==='stim'){
+      cue('latch',.13,1.6,6000);cue('noise',.16,1.3,5200,.06,.3);
+    }else if(e.type==='disarm'){
+      cue('chink',.24,1.1,8000);resonance(900,120,.09*v,pan,.3,delay);
+    }else if(e.type==='flash'){
+      cue('blast',.55,1.25,12000);cue('noise',.4,1.2,9000,.01,.2);
+      if(me.blind>.4 || d<7){resonance(3150,3050,.09,0,2.6,delay,.02);muffle(Math.min(2.6,.8+(me.blind||0)));}
+    }else if(e.type==='ignite'){
+      cue('smash',.32,.86,9000);cue('noise',.42,.6,900,.03,1.1);
+      for(let i=0;i<6;i++)cue('noise',.16-i*.012,.7,620,.5+i*.85,1.1);
+    }else if(e.type==='douse'){
+      cue('noise',.3,1.2,6200,0,1.3);
     }else if(e.type==='blast'){
+      if(d<9)muffle(1.6-d*.13);
+      cue('noise',.55,.42,240,.01,1.5);cue('noise',.2,.9,2600,.3,.9);
+      for(let i=0;i<5;i++)cue('chink',.05,.7+i*.13,5200,.35+i*.13);
       cue('blast',.65,.59,8200);cue('distant',.33,.69,1600,.067);cue('noise',.34,.69,810,.074,.88);
       resonance(134,40,.21*v,pan,.46,delay);
     }

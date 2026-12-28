@@ -11,6 +11,10 @@ import { createTransport } from './voice.mjs';
 import { createSound } from './sound.mjs';
 import { MAPS, WEAPONS, VERSION, NET, move, angle, clamp, lineOfSight, matchMap } from './sim.mjs';
 import { kickRecoil, restRecoil, settleRecoil } from './recoil.mjs';
+import { LETHAL, TACTICAL, readGear } from './gear.mjs';
+import { createButtons } from './buttons.mjs';
+import { createLoadout } from './loadout.mjs';
+import { createLounge } from './lounge.mjs';
 import { createTimeline } from './timeline.mjs';
 import { askForTilt, createPad, createTilt } from './extras.mjs';
 const $ = (id) => document.getElementById(id),
@@ -46,6 +50,8 @@ let prefs = {
   tiltSpeed: get('tiltSpeed', 1),
   stats: get('stats', false),
 };
+const gearCode = createLoadout(get, set),
+  buttons = createButtons(get, set);
 const audio = createSound(),
   equip = sights(get, set);
 createRankings($('rankingsButton'));
@@ -66,6 +72,7 @@ const modes = {
   precision: ['Sniper only', 'Tern M7 only · First team to 25'],
   patrol: ['Hardpoint', 'Hold a moving sector · Shifts every 40s · First to 75'],
   confirmed: ['Tag confirmed', 'Collect enemy tags · Deny your own · First to 20'],
+  range: ['Firing range', 'Seven targets, 7 to 33 metres · Gear restocks every 4 seconds'],
 };
 const anyMap = (r) => r === 'sabotage' || r === 'frontline';
 const cityCampaign = (r) => r === 'district' || r === 'crossing';
@@ -99,7 +106,10 @@ const timeline = createTimeline();
 // computes the same path for the shot itself.
 const punch = { pitch: 0, yaw: 0, view: { pitch: 0, yaw: 0 } };
 restRecoil(punch);
-let shown = [];
+let shown = [],
+  blindUntil = 0,
+  rangeShots = 0,
+  rangeHits = 0;
 const frameHistory = new Float32Array(600);
 let frameN = 0;
 let world,
@@ -196,6 +206,11 @@ if (Object.hasOwn(modes, urlParams.get('rule'))) $('rules').value = urlParams.ge
 if (Object.hasOwn(MAPS, urlParams.get('map'))) $('arena').value = urlParams.get('map');
 else if (!cityCampaign($('rules').value) && !anyMap($('rules').value)) $('arena').value = 'harbor';
 function syncMode(from) {
+  if ($('rules').value === 'range') {
+    $('arena').value = 'harbor';
+    mode = 'offline';
+    return;
+  }
   if (anyMap($('rules').value)) return;
   if (from === 'rules') {
     if (cityCampaign($('rules').value)) $('arena').value = 'crossing';
@@ -214,13 +229,15 @@ $('difficulty').value = get('practiceSkill', 'rookie');
 // match type at a time. Code rooms and practice keep every map and mode.
 const FEATURED = { map: 'crossing', rule: 'district' };
 function menuChange() {
+  if (mode === 'online' && $('rules').value === 'range') $('rules').value = 'engagement';
+  $('rules').querySelector('[value=range]').hidden = mode === 'online';
   const quick = mode === 'online' && roomCode() === 'PUBLIC';
   if (quick) {
     $('arena').value = FEATURED.map;
     $('rules').value = FEATURED.rule;
   }
   for (const k of ['arena', 'rules']) $(k).closest('.row').classList.toggle('hidden', quick);
-  $('playLabel').textContent = quick ? 'Quick play' : mode === 'online' ? 'Join room' : 'Start practice';
+  $('playLabel').textContent = quick ? 'Quick play' : mode === 'online' ? 'Join room' : $('rules').value === 'range' ? 'Open range' : 'Start practice';
   mapName = $('arena').value;
   rule = $('rules').value;
   const fixed = rule === 'arsenal' ? 'VELA' : rule === 'precision' ? 'TERN' : null;
@@ -245,7 +262,9 @@ function menuChange() {
   setText(
     'squad',
     mode === 'offline'
-      ? (rule === 'district' ? '6 v 6' : '3 v 3') + '   /   Offline practice'
+      ? rule === 'range'
+        ? 'Learn each recoil path'
+        : (rule === 'district' ? '6 v 6' : '3 v 3') + '   /   Offline practice'
       : rule === 'district'
         ? (pub ? 'Public' : 'Code room') + ' · Squad voice · ' + (pub ? 'Rookie AI' : 'Regular AI')
         : pub
@@ -304,6 +323,29 @@ $('shareRoom').onclick = async () => {
       setText('menuStatus', 'Share the room code ' + room + ' and select the same map and mode.');
   }
 };
+function privateRoom() {
+  if (roomCode() === 'PUBLIC') $('newRoom').click();
+  if (mode !== 'online') {
+    mode = 'online';
+    menuChange();
+  }
+  return { room: roomCode(), map: mapName, rule };
+}
+const lounge = createLounge({
+  name: () => $('name').value.trim() || 'Operator',
+  room: privateRoom,
+  playing: () => running,
+  join(v) {
+    if (running) leave();
+    mode = 'online';
+    $('room').value = v.room;
+    $('arena').value = v.map;
+    $('rules').value = v.rule;
+    menuChange();
+    $('play').click();
+  },
+});
+$('name').addEventListener('change', () => lounge.status(running ? 'match' : 'lobby'));
 $('age').onchange = () => ($('accept').disabled = !$('age').checked);
 $('safe').onclick = () => {
   prefs.reduced = true;
@@ -340,6 +382,7 @@ $('accept').onclick = () => {
   show('menu');
   menuChange();
   checkInvite();
+  lounge.begin();
 };
 // Safari only hides its toolbars for a home-screen launch.
 show(
@@ -372,6 +415,7 @@ if (get('ageConfirmed', false)) {
   show('menu');
   menuChange();
   checkInvite();
+  lounge.begin();
 }
 function settings() {
   show('checkVoice', !running);
@@ -380,6 +424,16 @@ function settings() {
   show('settingsPanel');
   document.exitPointerLock?.();
 }
+$('editButtons').onclick = () => {
+  $('closeSettings').click();
+  const inMatch = running;
+  if (!inMatch) show('hud');
+  show('pausePanel', false);
+  buttons.edit(() => {
+    if (!inMatch) show('hud', false);
+    else if (paused) show('pausePanel');
+  });
+};
 $('settings').onclick = settings;
 $('matchSettings').onclick = settings;
 $('closeSettings').onclick = () => {
@@ -512,6 +566,10 @@ function start() {
   if (mode === 'offline') set('practiceSkill', $('difficulty').value);
   running = true;
   paused = false;
+  lounge.status('match');
+  rangeShots = rangeHits = 0;
+  show('rangeStats', rule === 'range');
+  $('hud').classList.toggle('soft', prefs.reduced);
   gameActive = false;
   show('menu', false);
   show('hud');
@@ -589,6 +647,7 @@ function start() {
           weapon,
           rule,
           builds: equip.builds(),
+          gear: gearCode(),
           difficulty: $('difficulty').value,
         });
       } catch {
@@ -596,7 +655,7 @@ function start() {
       }
       return;
     }
-    transport.start({ room, map: mapName, rule, name, weapon, builds: equip.builds() });
+    transport.start({ room, map: mapName, rule, name, weapon, builds: equip.builds(), gear: gearCode() });
   });
 }
 function leave(message = '') {
@@ -609,6 +668,7 @@ function leave(message = '') {
     menuChange();
   }
   session++;
+  lounge.status('lobby');
   clearInterval(inputTimer);
   running = false;
   gameActive = false;
@@ -653,6 +713,7 @@ function receive(s) {
   roundState = s;
   players = s.players;
   layout = matchMap(mapName, s.zone);
+  world.layout = layout;
   world.zoneState(s.zone);
   world.ordnance(s);
   world.drops(s.drops || []);
@@ -828,16 +889,40 @@ function receive(s) {
       e.type === 'throw' ||
       e.type === 'blast' ||
       e.type === 'smoke' ||
+      ['ignite', 'douse', 'disarm', 'flash', 'mine', 'stim'].includes(e.type) ||
       e.type === 'swap'
     ) {
       audio.action(e, viewer);
-      if (e.type === 'throw' || e.type === 'blast') world.applyEvent(e, viewer.id, prefs.reduced);
+      if (e.type === 'blast' && e.id === id && e.hits.length) {
+        hitUntil = now + 200;
+        audio.hit(false);
+        $('hitmark').style.color = '#fff';
+        for (const h of e.hits) pop(h.hit, h.damage, false);
+      }
+      if (e.type === 'stim' && e.id === id) {
+        hitTime = now + 1000;
+        setText('confirm', 'STIM   +' + e.hp + ' HP');
+      }
+      if (e.type !== 'melee' && e.type !== 'smoke' && e.type !== 'swap') world.applyEvent(e, viewer.id, prefs.reduced);
       if (e.type === 'melee' && e.id === id && e.hit) {
         hitUntil = now + 145;
         audio.hit(false);
         $('hitmark').style.color = '#fff';
       }
+    } else if (e.type === 'burn') {
+      if (e.id === id && e.hit !== id) {
+        hitUntil = now + 110;
+        $('hitmark').style.color = '#ffb248';
+        pop(e.hit, e.damage, false);
+      }
+    } else if (e.type === 'pellet') {
+      world.applyEvent(e, viewer.id, prefs.reduced);
+      if (e.id === id && e.hit) {
+        hitUntil = now + 145;
+        pop(e.hit, e.damage, e.headshot);
+      }
     } else if (e.type === 'shot') {
+      if (e.id === id) rangeShots++;
       let mine = e.id === id,
         predictedShot = mine && localShots.length && now - localShots[0] < 1200;
       if (predictedShot) localShots.shift();
@@ -849,6 +934,8 @@ function receive(s) {
         setText('confirm', 'SHUTTER   /   ' + e.shutterHp + ' HP');
       }
       if (mine && e.hit) {
+        rangeHits++;
+        pop(e.hit, e.damage, e.headshot);
         hitUntil = now + 145;
         audio.hit(false);
         $('hitmark').style.color = e.headshot ? '#ffb248' : '#ffffff';
@@ -895,7 +982,7 @@ function receive(s) {
           : 'MOVE TO ' + e.name.toUpperCase(),
       );
     } else if (e.type === 'kill') {
-      feed.push({ text: e.by + '  ›  ' + e.name, until: now + 3700 });
+      feed.push({ text: e.by + '  ' + (WEAPONS[e.weapon]?.name.split(' ')[0] || TOOLS[e.weapon] || '›') + (e.headshot ? ' ◎' : '') + '  ' + e.name, until: now + 3700 });
       if (feed.length > 4) feed.shift();
       if (e.id === id) {
         hitTime = now + 1450;
@@ -971,6 +1058,22 @@ function receive(s) {
     notice = rule === 'sabotage' ? 'WAITING FOR NEXT ROUND' : 'REDEPLOY IN ' + Math.ceil(me.dead);
   setText('notice', notice);
   if (!$('scorePanel').classList.contains('hidden')) renderScore();
+}
+const TOOLS = { FRAG: 'frag', MELEE: 'blade', TRIPWIRE: 'tripwire', INCENDIARY: 'fire' };
+// Damage numbers belong to the range. In a match they would give away hits
+// through cover.
+function pop(target, damage, head) {
+  if (rule !== 'range' || !damage) return;
+  const p = players.find((q) => q.id === target),
+    at = p && world.project(p.x, 1.95 + (p.y || 0), p.z);
+  if (!at) return;
+  const b = document.createElement('b');
+  b.textContent = damage;
+  if (head) b.className = 'head';
+  b.style.left = (0.5 + at.x * 0.5) * innerWidth + (Math.random() - 0.5) * 34 + 'px';
+  b.style.top = (0.5 - at.y * 0.5) * innerHeight + 'px';
+  $('pops').append(b);
+  setTimeout(() => b.remove(), 800);
 }
 let mapAt = 0;
 function miniMap(now) {
@@ -1246,7 +1349,7 @@ $('closeScore').onclick = () => show('scorePanel', false);
 function look(dx, dy, touching = false, elapsedMs = 16) {
   if (!active() || me?.hp <= 0) return;
   // Preserve the same screen-space response to a thumb drag as optics change.
-  const stock = me?.weapon === 'TERN' ? 39 : me?.weapon === 'ARK' ? 16 : 23;
+  const stock = WEAPONS[me?.weapon]?.fov || 23;
   const zoom = me ? stats(WEAPONS[me.weapon], me.build).zoom : 1;
   const ratio =
     zoom === 1
@@ -1255,7 +1358,7 @@ function look(dx, dy, touching = false, elapsedMs = 16) {
   let scale =
     (touching ? clamp(2.14 / Math.min(innerHeight, innerWidth), 0.0033, 0.0068) : 0.0025) *
     (prefs.sensitivity +
-      ((me?.weapon === 'TERN' ? 0.61 : 1) * prefs.adsSensitivity * ratio - prefs.sensitivity) *
+      ((stock > 30 ? 24 / stock : 1) * prefs.adsSensitivity * ratio - prefs.sensitivity) *
         (world?.aimBlend || 0)) *
     (touching && prefs.assist ? assistScale : 1);
   // A fast flick turns substantially farther; tiny tracking corrections retain 1:1 sensitivity.
@@ -1449,11 +1552,13 @@ function dragTarget(action) {
     if (action === 'crouch') toggleCrouch();
     if (action === 'reload') inp.reload = true;
     if (action === 'swap' || action === 'melee') queueTool(action);
-    if ((action === 'throw' || action === 'frag') && canUse(action)) {
+    const item = readGear(me.gear)[action === 'frag' ? 'lethal' : 'tactical'];
+    if ((action === 'throw' || action === 'frag') && (item === 'mine' || item === 'stim')) queueTool(action);
+    else if ((action === 'throw' || action === 'frag') && canUse(action)) {
       primed = { action, id: e.pointerId, cancel: false, box: $('aim').getBoundingClientRect() };
       $('hud').classList.add('primed');
       el.classList.add('held');
-      setText('throwHint', (action === 'frag' ? 'FRAG' : 'SMOKE') + ' · Release to throw · × cancels');
+      setText('throwHint', heldItem(action) + ' · Release to throw · × cancels');
       show('throwHint');
     }
   };
@@ -1516,10 +1621,14 @@ function cancelTarget(e) {
       'throwHint',
       over
         ? 'Release to cancel'
-        : (primed.action === 'frag' ? 'FRAG' : 'SMOKE') + ' · Release to throw · × cancels',
+        : heldItem(primed.action) + ' · Release to throw · × cancels',
     );
   }
   return over;
+}
+function heldItem(action) {
+  const g = readGear(me?.gear);
+  return ((action === 'frag' ? LETHAL[g.lethal] : TACTICAL[g.tactical])?.[0] || 'Frag').toUpperCase();
 }
 function clearThrow() {
   if (!primed) return;
@@ -1535,6 +1644,9 @@ function resetTools() {
 }
 function updateBelt(spare) {
   if (!gearAllowed()) return;
+  const kit = readGear(me.gear);
+  setText('tacticalName', TACTICAL[kit.tactical]?.[0] || 'Smoke');
+  setText('lethalName', LETHAL[kit.lethal]?.[0] || 'Frag');
   setText('smokeStock', me.grenades ?? 0);
   setText('fragStock', me.frags ?? 0);
   const lock = usingTool();
@@ -1545,7 +1657,7 @@ function updateBelt(spare) {
         ? 'Switch to ' + spare
         : el.id === 'melee'
           ? 'Melee strike'
-          : (el.id === 'frag' ? 'Throw frag' : 'Throw smoke') + ', ' + (qty ?? 0) + ' remaining';
+          : 'Use ' + (el.id === 'frag' ? LETHAL[kit.lethal] : TACTICAL[kit.tactical])?.[0].toLowerCase() + ', ' + (qty ?? 0) + ' remaining';
     if (el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label);
     el.classList.toggle('empty', !qty);
     const disabled = String(!qty || lock);
@@ -1808,6 +1920,12 @@ function frame(now) {
     'translate(-50%,-50%) scale(' +
     (1 + Math.min(0.6, world.kick * 6) + Math.min(1, Math.hypot(view.vx, view.vz) / 6) * 0.26) +
     ')';
+  if (me.blind > 0) blindUntil = Math.max(blindUntil, netAt + me.blind * 1000);
+  else if (blindUntil - now > 200) blindUntil = now;
+  const glare = clamp((blindUntil - now) / 1150, 0, 1);
+  $('blind').style.opacity = me.hp > 0 && !watch ? String(glare ** 0.7 * (prefs.reduced ? 0.93 : 1)) : '0';
+  if (rule === 'range')
+    setText('rangeStats', rangeShots ? rangeHits + ' / ' + rangeShots + ' HIT   ·   ' + Math.round((100 * rangeHits) / rangeShots) + '%' : 'SHOOT TO START COUNTING');
   $('hitmark').style.opacity = now < hitUntil ? '1' : '0';
   show('confirm', now < hitTime);
   $('bearing').style.opacity = now < injuryUntil ? '1' : '0';

@@ -2498,6 +2498,7 @@ export function advance(m, dt = TICK) {
       i = {
         ...i,
         fire: i.fire || p.intent.fire,
+        aim: p.intent.fire ? !!p.intent.aim : i.aim,
         jump: i.jump || p.intent.jump,
         reload: i.reload || p.intent.reload,
         slide: !!held.slide,
@@ -2600,6 +2601,7 @@ export function applyInput(m, p, v) {
   if (i.fire || i.jump || i.reload || i.slide || i.swap || i.melee || i.throw || i.frag) {
     const hold = p.intent || (p.intent = { fire: false, jump: false, reload: false });
     hold.fire ||= i.fire;
+    if (i.fire) hold.aim = i.aim;
     if (i.fire && (i.fireTap || v.fireTap === undefined || !p.input.fire)) hold.tap = i.seq;
     hold.jump ||= i.jump;
     hold.reload ||= i.reload;

@@ -1,6 +1,6 @@
 // The shell installs up front. Map art is saved the first time a map is played,
 // so the first match never waits for places the player has not visited.
-const cache = 'cow-web-080-1';
+const cache = 'cow-web-090-1';
 const assets = [
   '/',
   '/style.css',

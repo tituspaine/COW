@@ -80,7 +80,7 @@
             spellcheck="false"
             placeholder="Operator"
           /><button id="career" aria-label="View local career">Lv 1</button
-          ><button id="rankingsButton">Standings</button
+          ><button id="social">Social</button><button id="rankingsButton">Standings</button
           ><button id="settings" aria-label="Settings and controls">Settings</button>
         </div>
       </header>
@@ -111,6 +111,7 @@
               <option value="confirmed">Tag confirmed</option>
               <option value="patrol">Hardpoint</option>
               <option value="precision">Sniper only</option>
+              <option value="range">Firing range</option>
             </select>
           </div>
           <div class="row kitrow">
@@ -118,8 +119,14 @@
             ><select id="kit">
               <option value="VELA">Vela R4 · Rifle</option>
               <option value="ARK">Ark C9 · Compact</option>
-              <option value="TERN">Tern M7 · Marksman</option></select
+              <option value="TERN">Tern M7 · Marksman</option>
+              <option value="WASP">Wasp P9 · Submachine gun</option>
+              <option value="MAKO">Mako S12 · Shotgun</option>
+              <option value="HERON">Heron X1 · Sniper</option></select
             ><button id="tune" aria-label="Customize weapon">Build</button>
+          </div>
+          <div class="row gearrow">
+            <label>Gear</label><button id="gear"><span id="gearSummary"></span></button>
           </div>
           <div id="practiceFields" class="row hidden">
             <label for="difficulty">Bot skill</label
@@ -192,6 +199,9 @@
       </section>
       <div id="confirm"></div>
       <div id="injury"></div>
+      <div id="blind"></div>
+      <div id="rangeStats" class="hidden"></div>
+      <div id="pops"></div>
       <div id="bearing"></div>
       <div class="health">
         <small id="team">VITALS</small>
@@ -247,14 +257,14 @@
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M7 8h10v13H7zM7 12h10M7 17h10M10 8V5h5l5 5v7M10 3c-4 0-1-2-5-2" />
           </svg>
-          <span>Smoke</span><strong id="smokeStock"></strong>
+          <span id="tacticalName">Smoke</span><strong id="smokeStock"></strong>
         </button>
         <button id="frag" class="tool" aria-label="Throw frag" aria-keyshortcuts="G">
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M10 8V4h5l5 5v7M9 8h6c6 5 3 14-3 14S3 13 9 8ZM6.5 13h11m-11 4h11M12 8v14" />
             <circle cx="7" cy="4" r="2.5" />
           </svg>
-          <span>Frag</span><strong id="fragStock"></strong>
+          <span id="lethalName">Frag</span><strong id="fragStock"></strong>
         </button>
         <button id="melee" class="tool" aria-label="Melee strike" aria-keyshortcuts="V">
           <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -370,8 +380,9 @@
         </p>
         <p>
           Tap your ammo to switch between your main weapon and the Rook pistol. Tap Melee for a close strike.
-          Tap Smoke or Frag to throw, or hold and drag to aim before releasing. Slide onto × to cancel. Sniper
-          only and Arsenal keep their fixed weapon rules.
+          Pick a lethal, a tactical and a perk under Gear in the lobby. Tap to throw, or hold and drag to aim
+          before releasing. Slide onto × to cancel. A tripwire sticks to the wall you face, or stands on the
+          ground in front of you. Shoot an enemy one to clear it. Smoke puts out fire.
         </p>
         <p>
           District moves through six sectors. Moving front has three. Hold the marked zone uncontested. Shoot
@@ -387,7 +398,7 @@
         </p>
         <p>
           Keyboard and mouse · WASD to move, Shift to sprint, C to crouch or slide, Space to jump, R to
-          reload, right click to aim, Q to switch weapons, V for melee, F for smoke, G for frag, Tab for
+          reload, right click to aim, Q to switch weapons, V for melee, F for tactical, G for lethal, Tab for
           scores and Esc for the menu.
         </p>
         <p>
@@ -396,6 +407,7 @@
           mute individual players. Direct voice may share your IP. If WebRTC fails, Radio sends audio through
           the game server over TLS. The game does not record it.
         </p>
+        <button id="editButtons" class="ghost">Move and resize buttons</button>
         <button id="phoneCheck" class="ghost">Test 12v12 performance</button>
         <a
           id="checkVoice"
@@ -405,6 +417,28 @@
         >
       </div>
     </section>
+    <section id="gearPanel" class="overlay hidden">
+      <div class="dialog">
+        <div class="settingsBar"><h2>Gear</h2><button id="closeGear" class="primary">Done</button></div>
+        <h3>Lethal</h3><div id="gear-lethal" class="gearPick"></div>
+        <h3>Tactical</h3><div id="gear-tactical" class="gearPick"></div>
+        <h3>Perk</h3><div id="gear-perk" class="gearPick"></div>
+        <p>Sniper only and Arsenal play without gear.</p>
+      </div>
+    </section>
+    <section id="loungePanel" class="overlay hidden">
+      <div class="dialog lounge">
+        <div class="settingsBar"><h2>Social</h2><small id="loungeState"></small><button id="closeLounge" class="primary">Done</button></div>
+        <div id="loungeTabs"><button data-tab="world">World</button><button data-tab="people">Friends</button><button data-tab="add">Add friend</button></div>
+        <div id="loungeLog" role="log" aria-label="Messages"></div>
+        <div id="loungeNote" role="status"></div>
+        <form id="loungeForm"><input id="loungeText" maxlength="140" autocomplete="off" enterkeyhint="send" aria-label="Message" /><button id="loungeSend">Send</button></form>
+      </div>
+    </section>
+    <div id="toasts"></div>
+    <div id="buttonBoard" class="hidden">
+      <div class="boardBar"><span>Drag any control. Tap one to resize it.</span><input id="buttonSize" type="range" min=".7" max="1.6" step=".05" value="1" aria-label="Button size" /><button id="buttonReset" class="ghost">Reset</button><button id="buttonDone" class="primary">Done</button></div>
+    </div>
     <section id="pausePanel" class="overlay hidden">
       <div class="dialog">
         <h2 id="pauseHeading">Paused</h2>

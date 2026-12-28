@@ -13,7 +13,7 @@ import {
 import { createInspection } from './equipment.mjs';
 
 const $ = (id) => document.getElementById(id);
-const defaults = { VELA: ['ring', '#ff4936'], ARK: ['dot', '#a5ff53'], TERN: ['chevron', '#ffbb45'] };
+const defaults = { VELA: ['ring', '#ff4936'], ARK: ['dot', '#a5ff53'], TERN: ['chevron', '#ffbb45'], WASP: ['dot', '#58e6ff'], MAKO: ['ring', '#ffbb45'], HERON: ['dot', '#ff4936'] };
 const titles = ['Alpha', 'Bravo', 'Charlie'];
 const ids = Object.keys(WEAPONS).filter((id) => id !== 'ROOK');
 const names = {
