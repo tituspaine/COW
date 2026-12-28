@@ -21,7 +21,7 @@ self.onmessage = ({ data: m }) => {
   if (m.type === 'start') {
     clearInterval(timer);
     match = createMatch(m.map, m.solo === true ? 'solo' : 'offline', 5, m.rule, m.difficulty);
-    addPlayer(match, id, m.name, m.weapon);
+    addPlayer(match, id, m.name, m.weapon, false, undefined, m.builds);
     syncBots(match);
     paused = false;
     last = performance.now();

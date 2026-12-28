@@ -1,0 +1,502 @@
+#tunePanel {
+  z-index: 40;
+  background: radial-gradient(ellipse at 30% 32%, #213342bc, #060e15f7 70%), #081117de;
+  padding: max(env(safe-area-inset-top), 8px) max(env(safe-area-inset-right), 12px)
+    max(env(safe-area-inset-bottom), 8px) max(env(safe-area-inset-left), 12px);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.armory {
+  width: min(1150px, 100%);
+  height: min(680px, 100%);
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.92fr) minmax(270px, 1fr);
+  grid-template-rows: 54px minmax(0, 1fr);
+  gap: 10px 16px;
+}
+.armHead,
+.armTop,
+.armSub,
+.reticleRow,
+.armory #gunTabs,
+#blueprints,
+.inspectTools,
+.effect {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.armHead {
+  grid-column: 1/-1;
+  gap: 14px;
+  border-bottom: 1px solid #a1b8c948;
+  padding-bottom: 8px;
+}
+.armHead h2 {
+  font: 800 32px Barlow;
+  margin: 0;
+  line-height: 1;
+}
+.armory button {
+  font-size: 16px;
+  min-height: 38px;
+  color: #dee5ec;
+}
+.armory button:hover {
+  background-color: #283844;
+}
+.armory #armBack {
+  font: 400 36px/1 Arial;
+  background: #192932;
+  min-width: 44px;
+}
+.armory #gunTabs {
+  margin: 0 auto 0 16px;
+  align-self: stretch;
+  gap: 4px;
+}
+.armory #gunTabs button {
+  font-size: 16px;
+  min-width: 100px;
+  min-height: 38px;
+  white-space: nowrap;
+  background: none;
+  color: #a4b4be;
+}
+.armory #gunTabs [aria-pressed='true'] {
+  background: linear-gradient(0deg, #ffbd5422, transparent);
+  color: #ffbe5d;
+}
+.armory #saveSight {
+  width: auto;
+  justify-content: center;
+  font-size: 19px;
+  height: 100%;
+  color: #141c24;
+  white-space: nowrap;
+}
+.armBench {
+  min-width: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.armTop,
+.armSub {
+  justify-content: space-between;
+}
+#blueprints {
+  gap: 0;
+}
+#blueprints button,
+.armTop button {
+  padding: 0 14px;
+  font-size: 15px;
+  background: #08121a78;
+  border: 1px solid #91b9cb33;
+}
+#blueprints [aria-pressed='true'] {
+  color: #ffc561;
+  background: #76532b44;
+  border-color: #ffbf6238;
+}
+.armTop #buildCode {
+  color: #ffe0a5;
+}
+.viewer {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 42% 33%, #62788876, #172733af 74%),
+    repeating-linear-gradient(#a6c4d912 0 1px, transparent 1px 30px),
+    repeating-linear-gradient(90deg, #a6c4d912 0 1px, transparent 1px 30px);
+  border: 1px solid #91b9cb33;
+}
+#inspection {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+#inspection:active {
+  cursor: grabbing;
+}
+.inspectTools {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+}
+.inspectTools button {
+  width: 40px;
+  background: #0a141c99;
+  border: 1px solid #91b9cb44;
+  font: 600 22px Arial;
+}
+.armHint,
+#inspectLabel {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  pointer-events: none;
+  text-transform: uppercase;
+  font: 600 10px monospace;
+  letter-spacing: 0.09em;
+  color: #bccad4;
+}
+#inspectLabel {
+  top: 10px;
+  bottom: auto;
+  color: #e2edf6;
+}
+#armStats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+}
+#armStats div {
+  padding: 7px 12px;
+  background: #0a151d96;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+#armStats small,
+.armory small {
+  letter-spacing: 0.065em;
+  color: #b6c7d1;
+}
+#armStats b {
+  font: 800 19px Barlow;
+}
+.armory [data-better='1'] {
+  color: #79dbad;
+}
+.armory [data-better='-1'] {
+  color: #ff9879;
+}
+.armParts {
+  position: relative;
+  display: grid;
+  min-height: 0;
+  grid-template-rows: auto repeat(7, minmax(0, 1fr)) auto;
+  background: #0c1720e0;
+  border: 1px solid #829cb745;
+  padding: 0 14px;
+}
+.armSub b {
+  font: 800 20px Barlow;
+  text-transform: uppercase;
+}
+.armSub button {
+  color: #ffbc64;
+  font-size: 15px;
+}
+#parts {
+  display: contents;
+}
+#parts button {
+  display: grid;
+  grid-template-columns: 37% 1fr auto;
+  align-items: center;
+  text-align: left;
+  min-height: 0;
+  border-top: 1px solid #8bb7cb30;
+}
+#parts .fitted b {
+  color: #ffbf69;
+}
+#parts span {
+  font: 21px Arial;
+  color: #c1cdd4;
+}
+#parts b {
+  font: 800 18px Barlow;
+}
+.reticleRow {
+  border-top: 1px solid #8bb7cb30;
+  min-height: 54px;
+}
+.reticleRow #preview {
+  width: 32px;
+  flex: 0 0 32px;
+  border: 1px solid #839bab55;
+}
+.reticleRow #preview i {
+  width: 4px;
+  height: 4px;
+}
+.reticleRow #preview[data-type='ring'] i:before {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--lens);
+}
+.reticleRow #preview[data-type='chevron'] i:before {
+  width: 10px;
+  height: 10px;
+  border-width: 2px 2px 0 0;
+  transform: translate(-50%, -1px) rotate(-45deg);
+}
+.reticleRow select {
+  appearance: auto;
+  width: 0;
+  flex: 1;
+  text-transform: uppercase;
+  font: 800 16px Barlow;
+  padding: 7px 4px;
+}
+.reticleRow select option {
+  background: #111e29;
+}
+.armSheet {
+  position: absolute;
+  inset: 0;
+  background: #0c1720;
+  display: flex;
+  flex-direction: column;
+  padding: 0 9px;
+  overflow: auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+.armSheet .partBack {
+  position: sticky;
+  top: 0;
+  text-align: left;
+  font: 800 21px Barlow;
+  background: #0c1720;
+  color: #ffbb60;
+  padding-left: 6px;
+  min-height: 42px;
+}
+.armSheet .partOption {
+  flex: 1;
+  min-height: max-content;
+  text-align: left;
+  padding: 9px 10px;
+  border: 1px solid #283948;
+  margin-bottom: 5px;
+}
+.armSheet .partOption[aria-pressed='true'] {
+  background: #604d343d;
+  border-color: #ffc56880;
+}
+.armSheet .partOption[aria-pressed='true'] b {
+  color: #ffc568;
+}
+.armSheet .partOption b {
+  font: 800 18px Barlow;
+}
+.partOption div {
+  font: 13px/1.4 Arial;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #bbcbd6;
+}
+.partOption .effect {
+  font-size: 12px;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}
+#shareBuild {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #05111ad9;
+  z-index: 2;
+  padding: 10px;
+}
+#shareBuild > div {
+  padding: 12px 18px;
+  background: #10202c;
+  width: min(415px, 97vw);
+  border-top: 3px solid #ffbb60;
+}
+#shareBuild p {
+  font-size: 14px;
+}
+#shareBuild #codeValue {
+  font: 600 18px monospace;
+  background: #05111a;
+  padding: 10px;
+}
+#codeStatus {
+  margin: 10px 0;
+  color: #ffbf69;
+  font: 13px Arial;
+}
+#shareBuild .armTop button {
+  flex: 1;
+  min-height: 43px;
+}
+#shareBuild #importBuild {
+  color: #111922;
+  background: #ffbd66;
+}
+@media (max-width: 990px), (max-height: 500px) {
+  .armory {
+    grid-template-columns: minmax(0, 1.87fr) minmax(236px, 1fr);
+    grid-template-rows: 45px minmax(0, 1fr);
+    gap: 5px 10px;
+  }
+  .armHead {
+    gap: 8px;
+    padding-bottom: 4px;
+  }
+  .armHead h2 {
+    font-size: 24px;
+  }
+  .armory #gunTabs {
+    margin-left: 6px;
+  }
+  .armory #gunTabs button {
+    min-width: 75px;
+    font-size: 14px;
+  }
+  .armory #saveSight {
+    font-size: 16px;
+    padding: 0 14px;
+  }
+  .armory #armBack {
+    min-width: 36px;
+  }
+  .armTop button,
+  #blueprints button {
+    min-height: 34px;
+    font-size: 13px;
+    padding: 0 9px;
+  }
+  .armSub button {
+    min-height: 34px;
+    font-size: 13px;
+  }
+  .armSub b {
+    font-size: 17px;
+  }
+  .armParts {
+    padding: 0 10px;
+  }
+  #parts b {
+    font-size: 15px;
+  }
+  .armory small {
+    font-size: 9px;
+  }
+  #armStats div {
+    padding: 4px 7px;
+  }
+  #armStats b {
+    font-size: 16px;
+  }
+  .reticleRow {
+    min-height: 43px;
+  }
+  .armSheet .partOption {
+    padding: 6px;
+    margin-bottom: 4px;
+  }
+  .armSheet .partOption b {
+    font-size: 16px;
+  }
+  .partOption div {
+    font-size: 12px;
+  }
+}
+@media (max-width: 745px) {
+  .armHead h2 {
+    display: none;
+  }
+  #armStats div {
+    display: block;
+    padding: 2px 5px;
+  }
+  #armStats b {
+    display: block;
+    line-height: 1.1;
+  }
+  .armory #gunTabs button {
+    min-width: 65px;
+    font-size: 13px;
+  }
+}
+@media (orientation: portrait) {
+  .armory {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 44px minmax(240px, 41%) minmax(300px, 1fr);
+    overflow: auto;
+    padding-bottom: 5px;
+  }
+  .armHead {
+    gap: 4px;
+  }
+  .armory #gunTabs {
+    gap: 2px;
+    flex: 1;
+    margin-left: 0;
+  }
+  .armory #gunTabs button {
+    min-width: 0;
+    font-size: 12px;
+  }
+  .armory #saveSight {
+    font-size: 13px;
+    padding: 0 8px;
+  }
+  .armHead h2 {
+    display: none;
+  }
+  .armParts {
+    grid-template-rows: 38px repeat(7, minmax(30px, 1fr)) 46px;
+  }
+  .armHint,
+  #inspectLabel {
+    font-size: 9px;
+  }
+  #armStats div {
+    display: flex;
+    padding: 4px;
+    gap: 2px;
+  }
+  #armStats small {
+    font-size: 8px;
+  }
+  #armStats b {
+    font-size: 14px;
+  }
+}
+@media (max-height: 350px) and (orientation: landscape) {
+  .armory {
+    grid-template-columns: minmax(0, 1fr) 216px;
+  }
+  .armParts {
+    padding: 0 7px;
+  }
+  .armSub button {
+    min-height: 30px;
+  }
+  #parts b {
+    font-size: 14px;
+  }
+  .reticleRow {
+    min-height: 35px;
+  }
+  .inspectTools {
+    bottom: 3px;
+    right: 3px;
+  }
+  .inspectTools button {
+    min-height: 32px;
+    width: 32px;
+  }
+  .armTop button,
+  #blueprints button {
+    padding: 0 5px;
+  }
+}

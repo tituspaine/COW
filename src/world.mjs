@@ -1,6 +1,7 @@
 import { BUILDINGS } from './interiors.mjs';
 import * as T from 'three';
-import { angle, clamp, MAPS } from './sim.mjs';
+import { stats } from './armory.mjs';
+import { angle, clamp, MAPS, WEAPONS } from './sim.mjs';
 import { terrain, preload } from './terrain.mjs';
 import { installEquipment } from './equipment.mjs';
 const V = T.Vector3;
@@ -49,6 +50,9 @@ export class World {
     this.setQuality(quality);
     this.reflectCam = new T.PerspectiveCamera();
     this.reflectPt = new V();
+    this.poseVolume = new T.Frustum();
+    this.viewProj = new T.Matrix4();
+    this.poseBounds = new T.Sphere(new V(), 1.85);
     this.axis = new V(0, -1, 0);
     this.rt = new T.WebGLRenderTarget(320, 160, { depthBuffer: true, stencilBuffer: false });
     this.markV = new V();
@@ -191,12 +195,13 @@ export class World {
     this.actors.clear();
   }
   setRule(rule) {
+    this.rule = rule;
     if (this.zone) {
       this.scene.remove(this.zone);
       release(this.zone);
       this.zone = null;
     }
-    if (rule === 'control' || rule === 'crossing' || rule === 'patrol') {
+    if (rule === 'control' || rule === 'crossing' || rule === 'district' || rule === 'patrol') {
       this.zone = new T.Mesh(
         new T.RingGeometry(5.31, 5.5, 80),
         new T.MeshBasicMaterial({
@@ -236,7 +241,7 @@ export class World {
         this.scar = this.scars.count = 0;
       }
       this.previousStage = zone.phase;
-      this.floor.userData.crossing.sync(zone);
+      this.floor.userData.crossing.sync(zone, this.rule === 'district');
       this.floor.userData.interior.sync(zone.broken);
       this.zone.position.set(zone.x, 0.039, zone.z);
       this.zone.scale.setScalar(zone.radius / 5.5);
@@ -404,7 +409,8 @@ export class World {
     this.bob += dt * (me.sprint ? 15 : 10.8) * movement;
     this.death = damp(this.death, me.hp <= 0 ? 1 : 0, 7.5, dt);
     this.duck = damp(this.duck, me.crouch || me.slide > 0 ? 0.38 : 0, 17, dt);
-    this.aimBlend = damp(this.aimBlend, +(inp.aim && me.hp > 0 && !me.reloading), 16, dt);
+    const gun = stats(WEAPONS[me.weapon], me.build);
+    this.aimBlend = damp(this.aimBlend, +(inp.aim && me.hp > 0 && !me.reloading), 16 * gun.ads, dt);
     let bob = reduced
       ? 0
       : (Math.sin(this.bob) * 0.022 * movement + 0.002 * Math.sin(t * 2)) * (1 - this.aimBlend);
@@ -430,7 +436,7 @@ export class World {
     let fov = damp(
       cam.fov,
       70 -
-        this.aimBlend * (me.weapon === 'TERN' ? 39 : me.weapon === 'ARK' ? 16 : 23) +
+        this.aimBlend * gun.zoom * (me.weapon === 'TERN' ? 39 : me.weapon === 'ARK' ? 16 : 23) +
         (me.sprint && !reduced ? 5 : 0),
       15,
       dt,
@@ -467,6 +473,10 @@ export class World {
       this.tags.instanceMatrix.needsUpdate = true;
     }
     this.stepEffects(dt);
+    cam.updateMatrixWorld();
+    this.poseVolume.setFromProjectionMatrix(
+      this.viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
+    );
     for (const p of players) {
       if (p.id === me.id) continue;
       let actor = this.actors.get(p.id);
@@ -487,7 +497,18 @@ export class World {
       pos.x = damp(pos.x, p.x, 18, dt);
       pos.z = damp(pos.z, p.z, 18, dt);
       actor.rotation.y += angle(p.yaw - actor.rotation.y) * (1 - Math.exp(-dt * 17));
-      this.updateActor(dt, actor, p, t);
+      // Keep tracking every body, but skin only visible poses. At long range
+      // interpolate the world transform every frame and amortize bone updates.
+      const probe = this.poseBounds;
+      probe.center.set(pos.x, (p.y || 0) + 0.9, pos.z);
+      const inView = this.poseVolume.intersectsSphere(probe);
+      const distant = probe.center.distanceToSquared(cam.position) > 38 * 38 && this.aimBlend < 0.5;
+      u.deferred = Math.min(0.15, (u.deferred || 0) + dt);
+      if (inView && (!actor.visible || !distant || u.deferred >= 0.032 || u.hp !== p.hp)) {
+        this.updateActor(u.deferred, actor, p, t);
+        u.deferred = 0;
+      }
+      actor.visible = inView;
       u.seen = this.frame;
     }
     for (const [id, a] of this.actors)

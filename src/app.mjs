@@ -1,3 +1,6 @@
+import { createRankings } from './rankings.mjs';
+import { stats } from './armory.mjs';
+import { BUILDINGS, CITY } from './interiors.mjs';
 import { career, debrief } from './debrief.mjs';
 import { sights } from './sights.mjs';
 import { World } from './world.mjs';
@@ -37,6 +40,7 @@ let prefs = {
 };
 const audio = createSound(),
   equip = sights(get, set);
+createRankings($('rankingsButton'));
 career();
 $('career').onclick = () => {
   career();
@@ -44,6 +48,7 @@ $('career').onclick = () => {
 };
 $('closeCareer').onclick = () => show('careerPanel', false);
 const modes = {
+  district: ['District', '6 sectors · 8 minutes · Up to 12 per side'],
   crossing: ['Moving front', 'Hold each zone · 100s per stage · Final stage scores double'],
   control: ['Sector control', 'Hold the center · First to 60'],
   engagement: ['Team engagement', 'First to 30 eliminations'],
@@ -52,7 +57,8 @@ const modes = {
   patrol: ['Patrol', 'Hold a moving sector · Shifts every 40s · First to 75'],
   confirmed: ['Tag confirmed', 'Collect enemy tags · Deny your own · First to 20'],
 };
-const hasZone = () => rule === 'crossing' || rule === 'control' || rule === 'patrol';
+const inCity = (r) => r === 'district' || r === 'crossing';
+const hasZone = () => inCity(rule) || rule === 'control' || rule === 'patrol';
 const drags = new Map();
 let chatOpen = false,
   manualAim = false,
@@ -69,7 +75,7 @@ let frameN = 0;
 let world,
   mode = 'online',
   mapName = 'crossing',
-  rule = 'crossing',
+  rule = 'district',
   layout = MAPS.crossing,
   tutorialEnds = 0,
   weapon = 'VELA',
@@ -149,14 +155,15 @@ let urlParams = new URLSearchParams(location.search);
 if (/^[A-Z0-9]{4,10}$/.test(urlParams.get('room') || '')) $('room').value = urlParams.get('room');
 if (Object.hasOwn(modes, urlParams.get('rule'))) $('rules').value = urlParams.get('rule');
 if (Object.hasOwn(MAPS, urlParams.get('map'))) $('arena').value = urlParams.get('map');
-else if ($('rules').value !== 'crossing') $('arena').value = 'harbor';
+else if (!inCity($('rules').value)) $('arena').value = 'harbor';
 function syncMode(from) {
   if (from === 'rules') {
-    if ($('rules').value === 'crossing') $('arena').value = 'crossing';
+    if (inCity($('rules').value)) $('arena').value = 'crossing';
     else if ($('arena').value === 'crossing') $('arena').value = 'harbor';
   } else {
-    if ($('arena').value === 'crossing') $('rules').value = 'crossing';
-    else if ($('rules').value === 'crossing') $('rules').value = 'engagement';
+    if ($('arena').value === 'crossing') {
+      if (!inCity($('rules').value)) $('rules').value = 'district';
+    } else if (inCity($('rules').value)) $('rules').value = 'engagement';
   }
 }
 syncMode('arena');
@@ -187,10 +194,12 @@ function menuChange() {
   setText(
     'squad',
     mode === 'offline'
-      ? '3 v 3   /   Offline practice'
-      : pub
-        ? 'Public · Team voice · Bots fill in'
-        : 'Code room · Room voice · Bots fill in',
+      ? (rule === 'district' ? '6 v 6' : '3 v 3') + '   /   Offline practice'
+      : rule === 'district'
+        ? (pub ? 'Public' : 'Code room') + ' · Squad voice · Bots fill in'
+        : pub
+          ? 'Public · Team voice · Bots fill in'
+          : 'Code room · Room voice · Bots fill in',
   );
   setText('menuStatus', '');
   preload(mapName);
@@ -421,6 +430,7 @@ function start() {
           map: mapName,
           weapon,
           rule,
+          builds: equip.builds(),
           difficulty: $('difficulty').value,
         });
       } catch {
@@ -428,7 +438,7 @@ function start() {
       }
       return;
     }
-    transport.start({ room, map: mapName, rule, name, weapon });
+    transport.start({ room, map: mapName, rule, name, weapon, builds: equip.builds() });
   });
 }
 function leave(message = '') {
@@ -476,19 +486,14 @@ function receive(s) {
   layout = matchMap(mapName, s.zone);
   world.zoneState(s.zone);
   world.drops(s.drops || []);
-  if (rule === 'crossing' || rule === 'patrol') {
+  if (inCity(rule) || rule === 'patrol') {
     const z = s.zone;
-    if (rule === 'crossing') setText('matchMode', 'STAGE ' + (z.phase + 1) + ' / 3');
+    if (inCity(rule))
+      setText('matchMode', 'STAGE ' + (z.phase + 1) + (rule === 'district' ? ' / 6' : ' / 3'));
     const state = z.contested ? 'Contested' : z.owner === 0 ? 'Cobalt' : z.owner === 1 ? 'Ember' : 'Secure';
     setText(
       'zoneStatus',
-      state +
-        ' · ' +
-        z.name +
-        ' · ' +
-        Math.ceil(z.remaining) +
-        's' +
-        (rule === 'crossing' ? ' · ×' + z.weight : ''),
+      state + ' · ' + z.name + ' · ' + Math.ceil(z.remaining) + 's' + (inCity(rule) ? ' · ×' + z.weight : ''),
     );
     $('objective').dataset.owner = z.contested ? 'both' : String(z.owner);
   } else $('objective').dataset.owner = '-1';
@@ -548,7 +553,8 @@ function receive(s) {
   }
   if (watch) setText('watchTime', 'Spectating · Redeploy in ' + Math.ceil(me.dead) + 's');
   const viewer = watch || me;
-  if (world.gear.id !== viewer.weapon) equip(world, viewer.weapon);
+  if (world.gear.id !== viewer.weapon || world.gear.build !== viewer.build)
+    equip(world, viewer.weapon, viewer.build);
   if (!prev) {
     show('deployScreen', false);
     if (matchMedia('(pointer: coarse)').matches && !get('touchGuide3', false)) {
@@ -670,7 +676,7 @@ function receive(s) {
   setText('hp', Math.ceil(me.hp));
   $('hpbar').style.width = me.hp + '%';
   setText('ammo', me.ammo);
-  setText('mag', ' / ' + WEAPONS[me.weapon].mag);
+  setText('mag', ' / ' + stats(WEAPONS[me.weapon], me.build).mag);
   setText('weaponName', WEAPONS[me.weapon].name);
   setText(
     'reloadStatus',
@@ -705,19 +711,33 @@ function miniMap(now) {
     c = canvas.getContext('2d');
   let w = canvas.width,
     h = canvas.height,
-    s = w / 84;
-  const xy = (x, z) => [(x + 42) * s, (z + 42) * s];
+    s = w / (inCity(rule) ? CITY.maxZ - CITY.minZ + 4 : 84);
+  const cx = inCity(rule) ? (CITY.maxX + CITY.minX) * 0.5 : 0;
+  const xy = (x, z) => [w * 0.5 + (x - cx) * s, h * 0.5 + z * s];
   c.clearRect(0, 0, w, h);
   c.fillStyle = '#102223bc';
   c.fillRect(0, 0, w, h);
   c.strokeStyle = '#91a49b70';
   c.strokeRect(1, 1, w - 2, h - 2);
+  if (inCity(rule)) {
+    c.fillStyle = '#50645f';
+    const [cx, cz] = xy(CITY.minX, CITY.minZ);
+    c.fillRect(cx, cz, (CITY.maxX - CITY.minX) * s, (CITY.maxZ - CITY.minZ) * s);
+    for (const b of BUILDINGS) {
+      const [u, v] = xy(b.x - b.w / 2, b.z - b.d / 2);
+      c.fillStyle = b.basement ? '#e6cc96' : '#a6b4a9';
+      c.fillRect(u, v, b.w * s, b.d * s);
+      c.fillStyle = '#374c48';
+      c.fillRect(u + (b.w * 0.5 - 0.9) * s, v, 1.8 * s, b.d * s);
+    }
+  }
   c.fillStyle = '#75857f8f';
-  for (const [x, z, a, b] of layout.blocks) {
+  for (const [x, z, a, b, , kind] of layout.blocks) {
+    if (kind === 'warehouse' && inCity(rule)) continue;
     let [u, v] = xy(x - a / 2, z - b / 2);
     c.fillRect(u, v, a * s, b * s);
   }
-  if (rule === 'control' || rule === 'crossing') {
+  if (hasZone()) {
     const z = roundState.zone;
     const [u, v] = xy(z.x || 0, z.z || 0);
     c.beginPath();
@@ -728,7 +748,7 @@ function miniMap(now) {
     c.fillStyle = c.strokeStyle + '55';
     c.fill();
     c.lineWidth = 1;
-    if (rule === 'crossing')
+    if (inCity(rule))
       for (let i = 0; i < 2; i++)
         if (z.shutters[i] > 0) {
           const [x, y] = xy(i ? 10 : -10, 0);
@@ -811,7 +831,13 @@ function renderScore() {
       row.className = 'scoreRow';
       row.dataset.id = p.id;
       for (let i = 0; i < header.length; i++) row.append(document.createElement('span'));
-      if (voice && !p.bot && p.id !== id && (roomCode() !== 'PUBLIC' || p.team === me?.team)) {
+      if (
+        voice &&
+        !p.bot &&
+        p.id !== id &&
+        (roomCode() !== 'PUBLIC' || p.team === me?.team) &&
+        (roundState.voiceScope !== 'squad' || p.squad === me?.squad)
+      ) {
         const button = document.createElement('button');
         button.type = 'button';
         const update = () => {
@@ -913,10 +939,17 @@ $('scoreButton').onclick = () => {
 $('closeScore').onclick = () => show('scorePanel', false);
 function look(dx, dy, touching = false, elapsedMs = 16) {
   if (!active() || me?.hp <= 0) return;
+  // Preserve the same screen-space response to a thumb drag as optics change.
+  const stock = me?.weapon === 'TERN' ? 39 : me?.weapon === 'ARK' ? 16 : 23;
+  const zoom = me ? stats(WEAPONS[me.weapon], me.build).zoom : 1;
+  const ratio =
+    zoom === 1
+      ? 1
+      : Math.tan(((70 - stock * zoom) * Math.PI) / 360) / Math.tan(((70 - stock) * Math.PI) / 360);
   let scale =
     (touching ? clamp(2.14 / Math.min(innerHeight, innerWidth), 0.0033, 0.0068) : 0.0025) *
     (prefs.sensitivity +
-      ((me?.weapon === 'TERN' ? 0.61 : 1) * prefs.adsSensitivity - prefs.sensitivity) *
+      ((me?.weapon === 'TERN' ? 0.61 : 1) * prefs.adsSensitivity * ratio - prefs.sensitivity) *
         (world?.aimBlend || 0)) *
     (touching && prefs.assist ? assistScale : 1);
   // A fast flick turns substantially farther; tiny tracking corrections retain 1:1 sensitivity.
@@ -995,7 +1028,7 @@ function feedback(now) {
     now < shotTime
   )
     return;
-  shotTime = now + WEAPONS[me.weapon].delay * 1000;
+  shotTime = now + stats(WEAPONS[me.weapon], me.build).delay * 1000;
   localShots.push(now);
   world.pop(me.weapon, prefs.reduced);
   audio.shot({ id, weapon: me.weapon, x: me.x, z: me.z }, me, true);
@@ -1206,11 +1239,11 @@ function markers(view) {
       let ally = p.team === me.team,
         d = Math.hypot(p.x - view.x, p.z - view.z);
       const a = world.actors.get(p.id);
-      if (!a || !a.visible || d > 52 || !lineOfSight(view, p, layout)) continue;
+      if (!a || !a.visible || d > 52) continue;
       const { x, z } = a.position,
         y = 1.91 + a.position.y - 0.38 * a.userData.duck;
       let pt = world.project(x, y - 0.64, z);
-      if (!pt) continue;
+      if (!pt || !lineOfSight(view, p, layout)) continue;
       let centered = Math.hypot(pt.x * world.camera.aspect, pt.y) < 0.15 + Math.min(0.4, 0.65 / d);
       if (!ally && centered) assistScale = 0.68;
       if (ally || centered || d < 13) label(x, y, z, ally ? '◆ ' + p.name : '◆', ally ? 'ally' : 'foe');
@@ -1262,7 +1295,7 @@ function frame(now) {
     command = watch ? watchInput : inp;
   world.draw(dt, lens, players, command, true, prefs.reduced);
   audio.update(dt, lens, command, mapName, !paused);
-  audio.battle(lens, players, rule === 'crossing' ? roundState.zone : null);
+  audio.battle(lens, players, inCity(rule) ? roundState.zone : null);
   if (tutorialEnds && (now > tutorialEnds || inp.fire || inp.aim || view.hp < 100)) {
     tutorialEnds = 0;
     show('firstMove', false);

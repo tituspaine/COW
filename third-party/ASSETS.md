@@ -4,6 +4,8 @@ The game uses original layouts, geometry, animation and simulation. Visual refer
 
 ## Art and audio
 
+- market.webp and fittings.webp are original material atlases generated with OpenAI ImageGen. They supply pale limestone, distressed painted brick, market displays, tile, wallpaper, recessed shelves and switchgear.
+
 - interior.webp is a brick, plaster, oak and painted door texture atlas generated with OpenAI ImageGen for the traversable buildings.
 - quay.webp is an original architectural texture atlas made with OpenAI ImageGen for the 3D waterfront.
 - front.webp is original generated lobby art created with OpenAI ImageGen for this project. Gameplay renders independently in Three.js.

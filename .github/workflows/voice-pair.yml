@@ -14,7 +14,7 @@ jobs:
           cat > dual.cjs <<'JS'
           const WS=globalThis.WebSocket||require("ws");
           const room='I'+process.argv[2].slice(0,9).toUpperCase();
-          const w=new WS('wss://cow-mobile.tituspainework.workers.dev/api/match?map=crossing&rule=crossing&room='+room);
+          const w=new WS('wss://cow-mobile.tituspainework.workers.dev/api/match?map=crossing&rule=district&room='+room);
           let id,state,cross=false,seq=0,run=0,prev={},moves={},shots={},jumps={},pass=0,initial={};
           const send=m=>{if(w.readyState===1)w.send(JSON.stringify(m))};
           const ticker=setInterval(()=>{
@@ -49,7 +49,7 @@ jobs:
             if(p.ammo<30&&m.events.some(s=>s.type==='shot'&&s.id===p.id))shots[p.id]=(shots[p.id]||0)+1;
             prev[p.id]=p;
            }
-           if(m.rule==='crossing'&&people.every(p=>moves[p.id]>1&&shots[p.id]>=3&&jumps[p.id])){
+           if(m.rule==='district'&&people.every(p=>moves[p.id]>1&&shots[p.id]>=3&&jumps[p.id])){
             pass=1;setTimeout(()=>finish(true),2800);
            }
           };
@@ -59,7 +59,29 @@ jobs:
         if: always()
         run: |
           git clone --quiet --branch main --depth 1 https://github.com/tituspaine/COW.git source
-          test "$(git -C source rev-parse HEAD)" = 'ee246bc139f21c8c231055b90c4ba7f46bbc197f'
+          test "$(git -C source rev-parse HEAD)" = '61a0b8cf9e8aaaadc031d8a9aaf7746c049c4cd6'
           npm install --ignore-scripts --no-audit --no-fund playwright@1.51.1
           export CHROMIUM_PATH="$(which google-chrome)"
-          node source/scripts/voice-smoke.mjs https://cow-mobile.tituspainework.workers.dev --crossing --relay
+          cat > pair.cjs <<'JS'
+          const {chromium}=require('playwright');
+          (async()=>{
+            const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:['--disable-background-timer-throttling','--no-sandbox']});
+            try {
+              const p=await browser.newPage();
+              const code='Q'+process.argv[2].slice(0,9).toUpperCase();
+              await p.goto('https://cow-mobile.tituspainework.workers.dev/voice-pair?pair='+code);
+              await p.click('#start');
+              await p.waitForFunction(()=>document.querySelector('#rx').textContent.includes('Audio received')&&document.querySelector('#paths').textContent.includes('Different network providers'),undefined,{timeout:75000});
+              await p.waitForTimeout(6500);
+              const result=await p.locator('.readout').innerText();
+              console.log('Pair result:',result.replace(/\s+/g,' '));
+              if(!result.includes('Audio received'))throw Error('audio stopped');
+              await p.click('#start');
+            }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1})
+          JS
+          PAIR=0
+          node pair.cjs "$GITHUB_SHA" || PAIR=1
+          node source/scripts/voice-smoke.mjs https://cow-mobile.tituspainework.workers.dev --district --relay
+
+          exit "$PAIR"

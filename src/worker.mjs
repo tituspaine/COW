@@ -20,6 +20,16 @@ const fallback = [{ urls: 'stun:stun.cloudflare.com:3478' }];
 const MAX_PLAYERS = 10,
   GRACE = 15000,
   ICE_TTL = 900;
+const STANDINGS = 'standings:v1';
+async function deviceId(token) {
+  if (
+    typeof token !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(token)
+  )
+    return '';
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('cow-rank-v1/' + token));
+  return Array.from(new Uint8Array(bytes, 0, 16), (v) => v.toString(16).padStart(2, '0')).join('');
+}
 const validKey = (obj, k) => typeof k === 'string' && Object.hasOwn(obj, k);
 export default {
   async fetch(r, env) {
@@ -32,6 +42,21 @@ export default {
         transport: 'authoritative websocket',
         voice: env.TURN_TOKEN && env.TURN_KEY ? 'relay available' : 'direct WebRTC',
       });
+    if (u.pathname === '/api/standings') {
+      if (r.method !== 'POST') return json({ error: 'POST required' }, 405);
+      if (!sameOrigin(r)) return json({ error: 'Origin refused' }, 403);
+      if (
+        env.JOIN_LIMIT &&
+        !(
+          await env.JOIN_LIMIT.limit({ key: 'standings:' + (r.headers.get('CF-Connecting-IP') || 'unknown') })
+        ).success
+      )
+        return json({ error: 'Try again shortly' }, 429);
+      // Rebuild a read-only request. Client bodies and paths never reach the
+      // internal result submission endpoint.
+      const id = await deviceId(r.headers.get('x-cow-device'));
+      return env.MATCH.getByName(STANDINGS).fetch('https://internal/standings', { headers: { 'x-id': id } });
+    }
     if (u.pathname === '/api/match') {
       if (r.method !== 'GET' || r.headers.get('Upgrade')?.toLowerCase() !== 'websocket')
         return json({ error: 'WebSocket required' }, 426);
@@ -39,7 +64,10 @@ export default {
       const room = u.searchParams.get('room') || 'PUBLIC',
         map = u.searchParams.get('map') || 'harbor',
         rule = u.searchParams.get('rule') || 'engagement';
-      const compatible = map === 'crossing' ? rule === 'crossing' : ['engagement', 'control', 'confirmed', 'arsenal','precision','patrol'].includes(rule);
+      const compatible =
+        map === 'crossing'
+          ? ['crossing', 'district'].includes(rule)
+          : ['engagement', 'control', 'confirmed', 'arsenal', 'precision', 'patrol'].includes(rule);
       if (!/^[A-Z0-9]{4,10}$/.test(room) || !validKey(MAPS, map) || !compatible)
         return json({ error: 'Invalid room' }, 400);
       if (env.JOIN_LIMIT) {
@@ -91,11 +119,17 @@ function validSignal(d, allowRadio) {
 
 const cleanText = (text) =>
   typeof text === 'string' && text.length <= 140
-    ? text.normalize('NFC').replace(/[\p{Cc}\p{Cf}\p{Cs}\s]+/gu, ' ').trim()
+    ? text
+        .normalize('NFC')
+        .replace(/[\p{Cc}\p{Cf}\p{Cs}\s]+/gu, ' ')
+        .trim()
     : '';
 function blockList(values) {
-  return new Set(Array.isArray(values) ? values.slice(0, 100).filter((v) =>
-    typeof v === 'string' && /^[a-f0-9-]{32,36}$/.test(v)) : []);
+  return new Set(
+    Array.isArray(values)
+      ? values.slice(0, 100).filter((v) => typeof v === 'string' && /^[a-f0-9-]{32,36}$/.test(v))
+      : [],
+  );
 }
 function consume(bucket, now, capacity, period) {
   bucket.credit = Math.min(capacity, bucket.credit + Math.max(0, now - bucket.at) / period);
@@ -104,7 +138,7 @@ function consume(bucket, now, capacity, period) {
   bucket.credit--;
   return true;
 }
-const notice = (message) => ({type:'chat-error',message});
+const notice = (message) => ({ type: 'chat-error', message });
 
 export class MatchRoom extends DurableObject {
   constructor(ctx, env) {
@@ -119,16 +153,22 @@ export class MatchRoom extends DurableObject {
     // Only MatchRoom calls this internal endpoint. The public Worker never
     // routes /world here, nor does it forward client headers to this room.
     if (url.pathname === '/world') return this.worldSocket(r);
+    if (url.pathname === '/standings') return this.standings(r.headers.get('x-id'));
+    if (url.pathname === '/record' && r.method === 'POST') return this.record(await r.json());
+    const district = url.searchParams.get('rule') === 'district';
+    this.capacity = district ? 24 : MAX_PLAYERS;
     // Leave a few unauthenticated slots so a full room can still resume a seat.
-    if (this.connections.size >= MAX_PLAYERS + 4) return json({ error: 'Match busy' }, 503);
+    if (this.connections.size >= this.capacity + 4) return json({ error: 'Match busy' }, 503);
     if (!this.match) {
       this.match = createMatch(
         url.searchParams.get('map') || 'harbor',
         'team',
-        5,
+        district ? 11 : 5,
         url.searchParams.get('rule') || 'engagement',
       );
-      this.match.voiceScope = (url.searchParams.get('room') || 'PUBLIC') === 'PUBLIC' ? 'team' : 'room';
+      this.publicRoom = (url.searchParams.get('room') || 'PUBLIC') === 'PUBLIC';
+      this.match.voiceScope = district ? 'squad' : this.publicRoom ? 'team' : 'room';
+      this.previous = null;
     }
     const id = crypto.randomUUID(),
       pair = new WebSocketPair(),
@@ -183,46 +223,52 @@ export class MatchRoom extends DurableObject {
     const [client, server] = Object.values(new WebSocketPair());
     server.accept();
     const peer = { server, id };
-    this.connections.set(id,peer);
+    this.connections.set(id, peer);
     const now = Date.now();
     this.worldQuota ??= { credit: 8, at: now };
     this.speakerQuota ??= new Map();
-    for (const [key,bucket] of this.speakerQuota) {
+    for (const [key, bucket] of this.speakerQuota) {
       if (now - bucket.at > 30000 && !this.connections.has(key)) this.speakerQuota.delete(key);
     }
     const quota = this.speakerQuota.get(id) ?? { credit: 2, at: now };
     this.speakerQuota.set(id, quota);
     server.addEventListener('close', () => this.remove(peer));
     server.addEventListener('error', () => this.remove(peer));
-    server.addEventListener('message', ({data}) => {
+    server.addEventListener('message', ({ data }) => {
       const text = cleanText(data);
       if (!text || !this.current(peer)) return;
       const time = Date.now();
-      if (!consume(quota,time,2,4000) || !consume(this.worldQuota,time,8,350))
-        return this.send(peer,notice('World chat is busy. Try again in a few seconds.'));
-      const packet = JSON.stringify({type:'chat',channel:'world',from:id,name,text});
+      if (!consume(quota, time, 2, 4000) || !consume(this.worldQuota, time, 8, 350))
+        return this.send(peer, notice('World chat is busy. Try again in a few seconds.'));
+      const packet = JSON.stringify({ type: 'chat', channel: 'world', from: id, name, text });
       for (const receiver of this.connections.values())
         if (!(receiver.server.bufferedAmount > 16384)) this.send(receiver, packet);
     });
-    return new Response(null, {status:101, webSocket:client});
+    return new Response(null, { status: 101, webSocket: client });
   }
   closeWorld(peer) {
     const session = peer.world;
     peer.world = null;
-    try {session?.socket?.close(1000,'unsubscribe');} catch {}
+    try {
+      session?.socket?.close(1000, 'unsubscribe');
+    } catch {}
   }
-  async subscribe(peer,p,x,now) {
-    const unavailable = {type:'world',enabled:false};
+  async subscribe(peer, p, x, now) {
+    const unavailable = { type: 'world', enabled: false };
     if (x.enabled !== true) {
       this.closeWorld(peer);
       return this.send(peer, unavailable);
     }
     if (peer.world) return;
-    if (!peer.chatEnabled || typeof x.credential !== 'string' ||
+    if (
+      !peer.chatEnabled ||
+      typeof x.credential !== 'string' ||
       !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(x.credential) ||
-      now - (peer.seat.worldAttempt || 0) < 2000) return this.send(peer,unavailable);
+      now - (peer.seat.worldAttempt || 0) < 2000
+    )
+      return this.send(peer, unavailable);
     peer.seat.worldAttempt = now;
-    const session = peer.world = {};
+    const session = (peer.world = {});
     const active = () => this.current(peer) && peer.world === session;
     const end = () => {
       if (!active()) return;
@@ -232,76 +278,106 @@ export class MatchRoom extends DurableObject {
     try {
       // Only this pseudonym, the callsign, and the text reach the shared
       // channel. The browser credential never enters storage or another room.
-      const hash = await crypto.subtle.digest('SHA-256',new TextEncoder().encode('cow-world-v1/'+x.credential));
-      const id = Array.from(new Uint8Array(hash,0,16), b => b.toString(16).padStart(2,'0')).join('');
+      const hash = await crypto.subtle.digest(
+        'SHA-256',
+        new TextEncoder().encode('cow-world-v1/' + x.credential),
+      );
+      const id = Array.from(new Uint8Array(hash, 0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
       if (!active()) return;
-      const response = await this.env.MATCH.getByName('world:v1').fetch('https://internal/world',{
-        headers:{Upgrade:'websocket','x-player':id,'x-name':encodeURIComponent(p.name)}
+      const response = await this.env.MATCH.getByName('world:v1').fetch('https://internal/world', {
+        headers: { Upgrade: 'websocket', 'x-player': id, 'x-name': encodeURIComponent(p.name) },
       });
-      const socket = session.socket = response.webSocket;
+      const socket = (session.socket = response.webSocket);
       if (!socket) return end();
       socket.accept();
-      if (!active()) return socket.close(1000,'cancelled');
+      if (!active()) return socket.close(1000, 'cancelled');
       socket.addEventListener('close', end);
       socket.addEventListener('error', end);
-      socket.addEventListener('message', ({data}) => {
+      socket.addEventListener('message', ({ data }) => {
         if (!active() || !peer.chatEnabled || peer.server.bufferedAmount > 16384) return;
         const event = JSON.parse(data);
-        if (!peer.chatMuted.has(event.from)) this.send(peer,data);
+        if (!peer.chatMuted.has(event.from)) this.send(peer, data);
       });
-      this.send(peer, {type:'world',enabled:true,id});
-    } catch {end();}
+      this.send(peer, { type: 'world', enabled: true, id });
+    } catch {
+      end();
+    }
   }
   chat(peer, p, x, now) {
-    const quota = peer.seat.chatQuota ??= {credit:4,at:now};
-    if (!consume(quota,now,4,1500)) {
+    const quota = (peer.seat.chatQuota ??= { credit: 4, at: now });
+    if (!consume(quota, now, 4, 1500)) {
       if (now - (quota.warned || 0) >= 1500) {
         quota.warned = now;
-        this.send(peer,notice('Slow down. Try again in two seconds.'));
+        this.send(peer, notice('Slow down. Try again in two seconds.'));
       }
       return;
     }
     if (!peer.chatEnabled || p.bot || p.disconnected) return;
-    const {channel,to} = x;
+    const { channel, to } = x;
     const text = cleanText(x.text);
-    if (!text || !['team','all','direct','world'].includes(channel) ||
-        (channel === 'direct' ? typeof to !== 'string' : to !== undefined))
-      return this.send(peer,notice('Choose a channel and enter up to 140 characters.'));
+    if (
+      !text ||
+      !['team', 'all', 'direct', 'world'].includes(channel) ||
+      (channel === 'direct' ? typeof to !== 'string' : to !== undefined)
+    )
+      return this.send(peer, notice('Choose a channel and enter up to 140 characters.'));
     if (channel === 'world') {
       const socket = peer.world?.socket;
       if (socket?.readyState === 1) {
-        try {socket.send(text); return;} catch {}
+        try {
+          socket.send(text);
+          return;
+        } catch {}
       }
-      return this.send(peer,notice('Join World to send a public message.'));
+      return this.send(peer, notice('Join World to send a public message.'));
     }
-    const packet = {type:'chat',channel,from:peer.id,name:p.name,text};
+    const packet = { type: 'chat', channel, from: peer.id, name: p.name, text };
     let count = 0;
     for (const other of this.connections.values()) {
-      if (other === peer || !other.chatEnabled || !other.joined || other.chatMuted.has(peer.id) ||
-          peer.chatMuted.has(other.id) || other.server.bufferedAmount > 16384) continue;
+      if (
+        other === peer ||
+        !other.chatEnabled ||
+        !other.joined ||
+        other.chatMuted.has(peer.id) ||
+        peer.chatMuted.has(other.id) ||
+        other.server.bufferedAmount > 16384
+      )
+        continue;
       const target = this.match.players.get(other.id);
-      if (!target || target.bot || target.disconnected || (channel === 'team' && p.team !== target.team)) continue;
+      if (!target || target.bot || target.disconnected || (channel === 'team' && p.team !== target.team))
+        continue;
       if (channel === 'direct') {
         if (to !== other.id) continue;
         packet.to = to;
         packet.recipient = target.name;
       }
-      this.send(other,packet);
+      this.send(other, packet);
       count++;
     }
-    this.send(peer,count ? packet : notice(channel === 'direct' ? 'Player unavailable.' : 'No listeners in this channel.'));
+    this.send(
+      peer,
+      count ? packet : notice(channel === 'direct' ? 'Player unavailable.' : 'No listeners in this channel.'),
+    );
   }
   pairNetwork() {
-    if (this.match.voiceScope!=='room') return;
-    const testers = Array.from(this.connections.values()).filter(client=>client.joined && client.pairCheck);
-    if (testers.length!==2 || !testers.every(client=>this.match.players.get(client.id)?.voice)) return;
-    const [a,b] = testers;
+    if (this.publicRoom) return;
+    const testers = Array.from(this.connections.values()).filter(
+      (client) => client.joined && client.pairCheck,
+    );
+    if (testers.length !== 2 || !testers.every((client) => this.match.players.get(client.id)?.voice)) return;
+    const [a, b] = testers;
+    if (!this.voiceAllowed(this.match.players.get(a.id), this.match.players.get(b.id))) return;
     const result = {
-      type:'pair-network',
-      differentAS:a.asn && b.asn ? a.asn!==b.asn:null,
-      differentIP:a.ip!=='unknown' && b.ip!=='unknown' ? a.ip!==b.ip:null,
+      type: 'pair-network',
+      differentAS: a.asn && b.asn ? a.asn !== b.asn : null,
+      differentIP: a.ip !== 'unknown' && b.ip !== 'unknown' ? a.ip !== b.ip : null,
     };
-    for (const target of testers) this.send(target,result);
+    for (const target of testers) this.send(target, result);
+  }
+  voiceAllowed(a, b) {
+    const scope = this.match.voiceScope;
+    if (scope === 'squad') return !!a.squad && a.squad === b.squad && (!this.publicRoom || a.team === b.team);
+    return scope === 'room' || a.team === b.team;
   }
   disableVoice(p) {
     if (!p?.voice) return;
@@ -310,8 +386,7 @@ export class MatchRoom extends DurableObject {
     // old peer so a fresh opt-in always gets a fresh negotiation.
     for (const t of this.connections.values()) {
       const other = t.joined && this.match.players.get(t.id);
-      if (other?.voice && (this.match.voiceScope === 'room' || p.team === other.team))
-        this.send(t, { type: 'voice-ended', from: p.id });
+      if (other?.voice && this.voiceAllowed(p, other)) this.send(t, { type: 'voice-ended', from: p.id });
     }
   }
   radio(peer, x, now) {
@@ -353,7 +428,7 @@ export class MatchRoom extends DurableObject {
       if (!target?.joined || !target.radio || target.server.bufferedAmount > 16384) continue;
       const other = this.match.players.get(id);
       if (!other?.voice || other.bot || other.disconnected) continue;
-      if (this.match.voiceScope !== 'room' && sender.team !== other.team) continue;
+      if (!this.voiceAllowed(sender, other)) continue;
       packet ??= JSON.stringify({
         type: 'radio',
         from: peer.id,
@@ -417,7 +492,7 @@ export class MatchRoom extends DurableObject {
       p.rttMs = 0;
       p.input = sanitizeInput({ yaw: p.yaw, pitch: p.pitch });
     } else {
-      if (this.seats.size >= MAX_PLAYERS) {
+      if (this.seats.size >= this.capacity) {
         this.send(peer, { type: 'full' });
         this.remove(peer, true, 4002, 'Match full');
         return;
@@ -427,11 +502,31 @@ export class MatchRoom extends DurableObject {
           .replace(/[^\p{L}\p{N} _.-]/gu, '')
           .trim()
           .slice(0, 18) || 'Operator';
-      addPlayer(this.match, peer.id, name, validKey(WEAPONS, x.weapon) ? x.weapon : 'VELA');
+      const player = addPlayer(
+        this.match,
+        peer.id,
+        name,
+        validKey(WEAPONS, x.weapon) ? x.weapon : 'VELA',
+        false,
+        undefined,
+        x.builds,
+      );
+      if (this.match.voiceScope === 'squad') {
+        // Pack six seats into one stable voice group. Friends on opposite
+        // teams in a small private District room still hear one another.
+        const size = [0, 0, 0, 0];
+        for (const member of this.match.players.values())
+          if (member.squad && (!this.publicRoom || member.team === player.team)) size[member.squad - 1]++;
+        player.squad = size.findIndex((count) => count < 6) + 1;
+      }
       seat = { id: peer.id, token: crypto.randomUUID(), expires: Infinity, iceAt: 0 };
+      if (this.publicRoom && x.device && !x.pairCheck) {
+        deviceId(x.device).then((id) => (seat.device = id));
+      }
       this.seats.set(seat.token, seat);
       syncBots(this.match);
     }
+    peer.packed = x.codec === 'patch1';
     peer.joined = true;
     peer.seat = seat;
     peer.pairCheck = x.pairCheck === true;
@@ -441,6 +536,8 @@ export class MatchRoom extends DurableObject {
       type: 'welcome',
       id: peer.id,
       room: this.match.mapName,
+      squad: this.match.players.get(peer.id)?.squad,
+      mixedSquad: this.match.voiceScope === 'squad' && !this.publicRoom,
       resume: seat.token,
       resumed,
       voiceScope: this.match.voiceScope,
@@ -541,10 +638,26 @@ export class MatchRoom extends DurableObject {
       if (!peer.chatEnabled) this.closeWorld(peer);
       return;
     }
-    if (x.type === 'world') return this.subscribe(peer,p,x,now);
-    if (x.type === 'chat') return this.chat(peer,p,x,now);
+    if (x.type === 'world') return this.subscribe(peer, p, x, now);
+    if (x.type === 'chat') return this.chat(peer, p, x, now);
+    if (x.type === 'sync' && peer.packed && now - (peer.lastSync || 0) > 1000) {
+      peer.base = null;
+      peer.lastSync = now;
+      return;
+    }
     if (x.type === 'input') {
-      if (applyInput(this.match, p, x)) peer.last = now;
+      if (applyInput(this.match, p, x)) {
+        peer.last = now;
+        const i = p.input;
+        if (
+          i.fire ||
+          i.jump ||
+          Math.abs(i.x) + Math.abs(i.z) > 0.1 ||
+          Math.abs(i.yaw - p.yaw) > 0.015 ||
+          Math.abs(i.pitch - p.pitch) > 0.015
+        )
+          peer.activeAt = this.match.tick;
+      }
       return;
     }
     if (x.type === 'ping' && Number.isFinite(x.at)) {
@@ -567,10 +680,10 @@ export class MatchRoom extends DurableObject {
       if (!peer.radio) peer.radioSequence = -1;
       peer.radio = x.enabled === true && x.radio === true;
       if (x.enabled === true) {
-        if(!p.voice) {
+        if (!p.voice) {
           peer.lastIce = 0;
           p.voice = true;
-          if(peer.pairCheck) this.pairNetwork();
+          if (peer.pairCheck) this.pairNetwork();
         }
       } else this.disableVoice(p);
       return;
@@ -582,7 +695,7 @@ export class MatchRoom extends DurableObject {
         t?.joined &&
         t !== peer &&
         other?.voice &&
-        (this.match.voiceScope === 'room' || other.team === p.team) &&
+        this.voiceAllowed(p, other) &&
         validSignal(x.payload, peer.radio && t.radio)
       )
         this.send(t, { type: 'signal', from: peer.id, payload: x.payload });
@@ -592,6 +705,209 @@ export class MatchRoom extends DurableObject {
       peer.lastIce = now;
       await this.ice(peer, now);
     }
+  }
+  // Count only live, active, distinct opposing browsers. These counters come
+  // exclusively from server ticks and resolved hits, never client totals.
+  trackStandings() {
+    const m = this.match;
+    const active = new Map(),
+      devices = new Map(),
+      teams = [0, 0];
+    for (const peer of this.connections.values()) {
+      const device = peer.seat?.device;
+      if (device) devices.set(device, (devices.get(device) || 0) + 1);
+    }
+    for (const peer of this.connections.values()) {
+      const seat = peer.seat;
+      if (!seat?.device || devices.get(seat.device) !== 1) continue;
+      const player = m.players.get(seat.id);
+      if (!player || player.bot || player.disconnected) continue;
+      if (seat.stats?.round !== m.round)
+        seat.stats = { round: m.round, ticks: 0, kills: 0, deaths: 0, team: player.team };
+      if (!Number.isFinite(peer.activeAt) || (m.tick - peer.activeAt) * TICK > 5) continue;
+      active.set(player.id, seat.stats);
+      teams[player.team]++;
+    }
+    for (const stats of active.values()) if (teams[1 - stats.team]) stats.ticks++;
+    for (const e of m.events) {
+      if (e.type !== 'kill') continue;
+      const killer = active.get(e.id),
+        victim = active.get(e.target);
+      if (!killer || !victim || killer.team === victim.team) continue;
+      killer.kills++;
+      victim.deaths++;
+    }
+    if (!m.finished) return;
+    const winner = m.score[0] === m.score[1] ? -1 : m.score[0] > m.score[1] ? 0 : 1;
+    const rows = [];
+    for (const peer of this.connections.values()) {
+      const seat = peer.seat,
+        s = seat?.stats;
+      if (
+        !s ||
+        s.round !== m.round ||
+        devices.get(seat.device) !== 1 ||
+        s.ticks * TICK < 20 ||
+        !(s.kills + s.deaths)
+      )
+        continue;
+      rows.push({
+        id: seat.device,
+        kills: s.kills,
+        deaths: s.deaths,
+        win: +(s.team === winner),
+        draw: +(winner < 0),
+      });
+    }
+    if (rows.length) {
+      const body = JSON.stringify({ receipt: m.matchId + ':' + m.round, map: m.mapName, rule: m.rule, rows });
+      this.ctx.waitUntil(this.submitStandings(body));
+    }
+  }
+  async submitStandings(body) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, attempt * 400));
+      try {
+        const result = await this.env.MATCH.getByName(STANDINGS).fetch('https://internal/record', {
+          method: 'POST',
+          body,
+        });
+        if (result.ok) return;
+      } catch {}
+    }
+    console.warn('Standings submission failed after retries');
+  }
+  scores() {
+    const sql = this.ctx.storage.sql;
+    if (!this.schemaReady) {
+      sql.exec('CREATE TABLE IF NOT EXISTS receipts (receipt TEXT PRIMARY KEY)');
+      sql.exec(
+        'CREATE TABLE IF NOT EXISTS careers (id TEXT PRIMARY KEY,kills INTEGER,deaths INTEGER,wins INTEGER,draws INTEGER,games INTEGER,best INTEGER,arena TEXT,mode TEXT,updated INTEGER)',
+      );
+      sql.exec('CREATE INDEX IF NOT EXISTS ranking ON careers(kills DESC,wins DESC,games ASC,id ASC)');
+      this.schemaReady = true;
+    }
+    return sql;
+  }
+  record({ receipt, map, rule, rows }) {
+    const sql = this.scores();
+    const timestamp = Date.now();
+    // One transaction covers the entire round. Retrying after a lost response
+    // cannot count any of the same players a second time.
+    this.ctx.storage.transactionSync(() => {
+      const inserted = sql
+        .exec('INSERT OR IGNORE INTO receipts(receipt) VALUES (?) RETURNING receipt', receipt)
+        .toArray();
+      if (!inserted.length) return;
+      for (const row of rows)
+        sql.exec(
+          `INSERT INTO careers(id,kills,deaths,wins,draws,games,best,arena,mode,updated)
+        VALUES (?,?,?,?,?,1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+        kills=kills+excluded.kills, deaths=deaths+excluded.deaths,
+        wins=wins+excluded.wins, draws=draws+excluded.draws, games=games+1,
+        best=max(best,excluded.best), arena=excluded.arena,mode=excluded.mode,updated=excluded.updated`,
+          row.id,
+          row.kills,
+          row.deaths,
+          row.win,
+          row.draw,
+          row.kills,
+          map,
+          rule,
+          timestamp,
+        );
+    });
+    return json({ ok: true });
+  }
+  standings(id) {
+    const sql = this.scores();
+    const format = (row, position) => ({
+      tag: row.id.slice(0, 6).toUpperCase(),
+      position,
+      kills: row.kills,
+      deaths: row.deaths,
+      games: row.games,
+      wins: row.wins,
+      draws: row.draws,
+    });
+    const board = sql
+      .exec('SELECT * FROM careers ORDER BY kills DESC,wins DESC,games ASC,id ASC LIMIT 25')
+      .toArray()
+      .map((row, i) => ({ ...format(row, i + 1), self: row.id === id }));
+    const row = id && sql.exec('SELECT * FROM careers WHERE id=?', id).toArray()[0];
+    let career = null;
+    if (row) {
+      const position =
+        board.find((p) => p.self)?.position ??
+        sql
+          .exec(
+            `SELECT count(*)+1 AS pos FROM careers WHERE
+         kills>? OR (kills=? AND (wins>? OR (wins=? AND (games<? OR (games=? AND id<?)))))`,
+            row.kills,
+            row.kills,
+            row.wins,
+            row.wins,
+            row.games,
+            row.games,
+            id,
+          )
+          .one().pos;
+      career = {
+        ...format(row, position),
+        best: row.best,
+        arena: row.arena,
+        mode: row.mode,
+        updated: row.updated,
+      };
+    }
+    return json({ board, career, tag: id ? id.slice(0, 6).toUpperCase() : null });
+  }
+  // One shared, lossless player delta for all negotiated clients. Ordered
+  // WebSockets provide the baseline. A skipped frame, roster change or
+  // reconnect forces a complete snapshot before the next incremental one.
+  broadcast(state) {
+    const previous = this.previous;
+    const players = state.players;
+    const changed =
+      !previous ||
+      state.round !== previous.round ||
+      players.length !== previous.players.length ||
+      players.some((p, i) => p.id !== previous.players[i].id);
+    if (changed) this.columns = Object.keys(players[0] || {});
+    const columns = this.columns;
+    let full, packed, legacy;
+    for (const peer of this.connections.values()) {
+      if (!peer.joined || peer.server.bufferedAmount > 65536) continue;
+      if (!peer.packed) {
+        legacy ??= JSON.stringify(state);
+        this.send(peer, legacy);
+        continue;
+      }
+      if (changed || state.tick % 120 === 0 || columns.length > 64 || peer.base !== previous.tick) {
+        full ??= JSON.stringify({ ...state, columns });
+        this.send(peer, full);
+      } else {
+        if (!packed) {
+          const rows = [];
+          for (let i = 0; i < players.length; i++) {
+            const p = players[i],
+              old = previous.players[i];
+            const row = [i, 0, 0];
+            for (let j = 0; j < columns.length; j++) {
+              const key = columns[j];
+              if (p[key] === old[key]) continue;
+              row[j < 32 ? 1 : 2] |= 1 << j % 32;
+              row.push(p[key]);
+            }
+            if (row.length > 3) rows.push(row);
+          }
+          packed = JSON.stringify({ ...state, type: 'patch', players: undefined, base: previous.tick, rows });
+        }
+        this.send(peer, packed);
+      }
+      peer.base = state.tick;
+    }
+    this.previous = state;
   }
   step() {
     if (!this.match) return;
@@ -611,9 +927,17 @@ export class MatchRoom extends DurableObject {
     this.maybeStop();
     if (!this.match || !this.seats.size) return;
     if (this.match.tick % 40 === 0) syncBots(this.match);
+    const playing = !this.match.finished;
     advance(this.match);
+    if (playing && this.publicRoom) this.trackStandings();
     if (!this.connections.size) return;
-    const data = JSON.stringify(snapshot(this.match));
-    for (const p of this.connections.values()) if (p.joined) this.send(p, data);
+    const m = this.match,
+      state = snapshot(m);
+    state.voiceScope = m.voiceScope;
+    if (m.voiceScope === 'squad') {
+      state.mixedSquad = !this.publicRoom;
+      for (const p of state.players) p.squad = m.players.get(p.id)?.squad || 0;
+    }
+    this.broadcast(state);
   }
 }

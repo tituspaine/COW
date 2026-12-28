@@ -85,7 +85,7 @@ export function debrief(s, me, online, participated) {
     '100 per kill' +
     (s.rule === 'confirmed'
       ? ' · 125 per tag · 50 per denial'
-      : ['control', 'crossing', 'patrol'].includes(s.rule)
+      : ['control', 'crossing', 'patrol', 'district'].includes(s.rule)
         ? ' · 4 per second held'
         : '') +
     ' · Fewer deaths break ties';

@@ -55,13 +55,13 @@ export function buildQuay({ scene, map, rn, box, wall, face, beam, lights, floor
     slab = 'concrete_slab_wall_02',
     metal = 'rusty_painted_metal';
   const sign = (x, y, z, dx, dz, w, h, key) => wall(x, z, dx, dz, y, h, w, 'sign', 0xffffff, 1, 1.5, key);
-  function front(x, z, dx, dz, y, w, h, tile, light = 1) {
+  function front(x, z, dx, dz, y, w, h, tile, light = 1, texture = 'quay') {
     const a = dx * w * 0.5,
       b = dz * w * 0.5,
       u = (tile % 2) * 0.5 + 0.003,
       v = (tile < 2 ? 0.5 : 0) + 0.003;
     face(
-      'quay',
+      texture,
       0xffffff,
       [
         [x - a, y, z - b],
@@ -93,64 +93,49 @@ export function buildQuay({ scene, map, rn, box, wall, face, beam, lights, floor
       cb(part, f, label, span, dx, dz);
     }
   }
-  function shop(x, z, w, d, h, k, near) {
-    const base = 3.5;
-    box(x, 0, z, w, h, d, 0x7d7b6b);
-    sides(x, z, w, d, (p, f, label, width, dx, dz) => {
-      if (!near && ((Math.abs(z) > 42 && Math.sign(z) === dx) || (Math.abs(x) > 42 && Math.sign(x) === -dz)))
-        return;
-      const n = Math.max(1, Math.round(width / 4.3));
-      for (let j = 0; j < n; j++) {
-        const start = ((j + 0.5) * width) / n - width / 2;
-        f(start, 0, 0.018, width / n, base, (j + k) % 3 === 1 ? 3 : 2, 1.21);
-        if ((j + k) % 3 !== 1) {
-          p(start, 3.05, 0.29, width / n - 0.14, 0.13, 0.66, (k + j) % 2 ? red : teal);
-          p(start, 2.91, 0.59, width / n - 0.1, 0.17, 0.05, (k + j) % 2 ? red : teal);
-          p(start, 2.93, 0.61, width / n - 0.08, 0.02, 0.08, white);
-        } else if (near) {
-          p(start, 0.01, 0.05, (width / n) * 0.78, 2.67, 0.06, 0xb9beba, 'painted_metal_shutter', 3, 1.16);
-          label(start, 2.72, 0.09, (width / n) * 0.8, 0.44, k % 2 ? 8 : 15);
-        }
+  // The island is bounded by water. Keep the service walk clear to the
+  // rail and place all structural posts on the far side of the map limits.
+  for (const side of [-1, 1]) {
+    const z = side * 72.18;
+    box(-21.5, -0.8, z, 125.4, 1.12, 0.35, 0x958679, slab, 3, 1.45);
+    for (const y of [0.65, 1.14]) box(-21.5, y, z, 125.4, 0.057, 0.058, trim);
+    for (let i = 0; i <= 25; i++) {
+      const x = -84 + i * 5;
+      box(x, 0, z, 0.12, 1.26, 0.12, iron);
+      if (i % 5 !== 0) continue;
+      box(x, 0, z, 0.14, 6.28, 0.14, iron);
+      box(x, 6.14, z - side * 0.79, 0.115, 0.12, 1.68, trim);
+      box(x, 5.96, z - side * 1.5, 0.68, 0.18, 0.52, 0xffdf9c, '', 1, 1.87);
+      lights.push(x, 5.91, z - side * 1.5);
+      if (i === 25) continue;
+      const sag = (j) => 5.92 - 1.12 * Math.sin((j * Math.PI) / 10);
+      for (let j = 0; j < 10; j++)
+        beam([x + j * 2.5, sag(j), z], [x + (j + 1) * 2.5, sag(j + 1), z], 0.036, iron);
+    }
+    // Harbor cranes on detached piers, visible over the parapet.
+    for (let i = 0; i < 3; i++) {
+      const x = -21 - 29 * i,
+        z = side * (101 + 8 * i),
+        h = 17 + i * 3;
+      box(x, -1, z, 7, 2, 8, 0x646c66, gr, 4);
+      for (const j of [-1, 1]) {
+        beam([x + j * 2, 0, z], [x + j * 0.68, h, z], 0.56, red);
+        beam([x + j * 12, h, z], [x, h + 4, z], 0.075, iron);
+        for (let t = 0; t < 5; t++)
+          beam([x + j * 2.4 * t, h, z], [x + j * (2.4 * t + 1.2), h + 1, z], 0.168, red);
       }
-      const floors = Math.max(1, Math.round((h - base) / 9));
-      for (let i = 0; i < floors; i++)
-        f(0, base + (i * (h - base)) / floors, 0.022, width, (h - base) / floors, k % 2, 1.17);
-      if (near) {
-        p(width / 2 - 0.18, 0.02, 0.105, 0.105, h, 0.1, 0x584936);
-        for (let j = 0.53; j < h; j += 2.68) p(width / 2 - 0.18, j, 0.11, 0.149, 0.06, 0.14, white);
-        p(0, 0, 0.025, width, 0.18, 0.09, trim);
-        p(0, 3.45, 0.08, width, 0.19, 0.25, 0x897c64);
-        for (let j = 1; j < n; j++) p((j * width) / n - width / 2, 0, 0.04, 0.12, 3.43, 0.12, iron);
-        if (k % 2)
-          for (let j = 0; j < 3; j++) {
-            const yy = base + 0.12 + (j * (h - base)) / 3;
-            p(0, yy, 0.15, width * 0.69, 0.1, 0.48, trim);
-            p(0, yy + 0.73, 0.38, width * 0.69, 0.045, 0.043, iron);
-            for (let i = -4; i <= 4; i++) p(i * width * 0.085, yy, 0.38, 0.026, 0.73, 0.026, iron);
-          }
-      }
-    });
-    box(x, h, z, w + 0.33, 0.24, d + 0.33, trim);
-    box(x, h + 0.23, z, w + 0.53, 0.08, d + 0.53, iron);
-    box(x + 0.23 * w, h + 0.3, z, 1.3, 1 + rn() * 1.9, 1.03, 0x978872, slab, 2);
-    box(x - w * 0.24, h, z, 0.09, 3.2, 0.09, iron);
-    box(x - w * 0.24, h + 2.75, z, 1.42, 0.06, 0.048, trim);
-  }
-  // Built-up riverfront beyond the pedestrian seawall. Offset heights and
-  // setback leave the water open to the east.
-  for (let j = -5; j <= 5; j++) shop(-47.1 - rn() * 1.6, j * 9.8, 10.5, 9.7, 10 + rn() * 13, j + 5, false);
-  for (const s of [-1, 1]) {
-    for (let j = -4; j <= 3; j++)
-      shop(j * 10, s * (47 + rn() * 2), 9.98, 10, 9 + rn() * 11, j + 4 + (s + 1) / 2, false);
-    for (let i = 0; i < 4; i++) {
-      const x = -32 + i * 20;
-      box(x, 0, s * 41.25, 0.17, 7, 0.17, iron);
-      for (let j = 0; j < 9; j++) {
-        const y = (t) => 6.8 - 1.35 * Math.sin((Math.PI * t) / 9);
-        beam([x + j * 2.22, y(j), s * 41.25], [x + (j + 1) * 2.22, y(j + 1), s * 41.25], 0.035, iron);
-      }
+      box(x, h, z, 25, 0.34, 0.31, red);
+      box(x, h + 1, z, 25, 0.15, 0.24, red);
+      box(x, h - 1.4, z, 3.3, 1.96, 1.5, 0x937159);
+      box(x, h, z, 0.34, 4.1, 0.38, red);
+      box(x - 8, h - 8, z, 0.062, 8, 0.056, iron);
+      box(x - 8, h - 8, z, 0.5, 0.73, 0.5, iron);
+      box(x, h + 4, z, 0.27, 0.44, 0.3, 0xff3a14, '', 1, 2);
     }
   }
+  box(-84.2, -0.78, 0, 0.48, 1.54, 145, 0x867965, slab, 3, 1.42);
+  for (let z = -72; z <= 72; z += 4) box(-84.19, 0.7, z, 0.132, 0.72, 0.14, iron);
+  box(-84.19, 1.31, 0, 0.067, 0.08, 144, iron);
   // Covered ferry concourse with arched clerestories and an open grab rail.
   for (const [x, z, w, d, h, kind] of map.blocks) {
     if (kind === 'shutter') continue;
@@ -319,17 +304,17 @@ export function buildQuay({ scene, map, rn, box, wall, face, beam, lights, floor
   }
   for (let i = -2; i < 3; i++) box(0, 4.17, i * 3.92, 19.96, 0.19, 0.13, trim);
   // Power switchboard, wayfinding, island lights and a wall-mounted clock.
-  box(-40.9, 0, 0, 0.35, 4.05, 8, teal);
-  sign(-40.69, 2.41, 0, 0, -1, 7.5, 1.04, 2);
+  box(-84.35, 0, 0, 0.35, 4.05, 8, teal);
+  sign(-84.14, 2.41, 0, 0, -1, 7.5, 1.04, 2);
   for (let i = -2; i <= 2; i++) {
-    box(-40.63, 0.03, i * 1.47, 0.15, 2, 1.38, white, 'painted_metal_shutter', 2, 1.26);
-    box(-40.52, 1.51, i * 1.47, 0.07, 0.12, 0.48, warm, '', 1, 2.35);
+    box(-84.095, 0.03, i * 1.47, 0.15, 2, 1.38, white, 'painted_metal_shutter', 2, 1.26);
+    box(-83.993, 1.51, i * 1.47, 0.07, 0.12, 0.48, warm, '', 1, 2.35);
   }
-  for (let k = -6; k <= 6; k++) {
-    const z = k * 6.66;
+  for (let k = -11; k <= 11; k++) {
+    const z = k * 6.545;
     box(41.1, -0.1, z, 0.26, 1.27, 0.26, iron);
-    if (k < 6) {
-      for (const y of [0.42, 0.91]) box(41.1, y, z + 3.33, 0.058, 0.058, 6.66, trim);
+    if (k < 11) {
+      for (const y of [0.42, 0.91]) box(41.1, y, z + 3.2725, 0.058, 0.058, 6.545, trim);
       if (k % 3 === 0) {
         box(41.05, 0, z, 0.14, 5.73, 0.14, iron);
         box(40.41, 5.6, z, 1.46, 0.09, 0.12, iron);
@@ -338,9 +323,9 @@ export function buildQuay({ scene, map, rn, box, wall, face, beam, lights, floor
       }
     }
   }
-  for (let i = 0; i < 350; i++) {
-    let x = rn() * 79 - 40,
-      z = rn() * 79 - 40;
+  for (let i = 0; i < 690; i++) {
+    let x = rn() * 124 - 83,
+      z = rn() * 142 - 71;
     if (rn() > 0.45) {
       const piece = map.blocks[Math.floor(rn() * map.blocks.length)];
       x = piece[0] + (rn() - 0.5) * (piece[2] + 1.5);
@@ -361,7 +346,7 @@ export function buildQuay({ scene, map, rn, box, wall, face, beam, lights, floor
     );
   }
   setupWater(scene, photo);
-  floor.userData.interior = rooms({ scene, photo, box, beam, lights, sign });
+  floor.userData.interior = rooms({ scene, photo, box, beam, lights, sign, front });
   return setupMotion(scene, floor, photo, box, beam, sign, batches);
 }
 
@@ -377,11 +362,11 @@ function setupWater(scene, photo) {
  vec3 c=mix(vec3(.044,.148,.181),vec3(.396,.533,.596),clamp(v+.68+ray.y,0.,1.));
  c+=glint*vec3(1.,.67,.33)*smoothstep(.21,.49,v);
  c+=vec3(.27,.35,.36)*smoothstep(.15,.48,v)*max(0.,1.-abs(41.5-uv.x)*.3);
- gl_FragColor=vec4(c,1.);
+ gl_FragColor=vec4(mix(c,vec3(.415,.501,.55),smoothstep(42.,132.,distance(cameraPosition,pos))),1.);
  }`,
   });
-  const surf = new T.Mesh(new T.PlaneGeometry(125, 222).rotateX(-Math.PI / 2), material);
-  surf.position.set(103.58, -0.64, 0);
+  const surf = new T.Mesh(new T.PlaneGeometry(460, 485).rotateX(-Math.PI / 2), material);
+  surf.position.set(-20, -0.64, 0);
   scene.add(surf);
   scene.userData.sea = surf;
 }
@@ -486,10 +471,12 @@ function setupMotion(scene, floor, photo, box, beam, sign, batches) {
   const sea = scene.userData.sea;
   return {
     boat,
-    sync(zone) {
+    sync(zone, district = false) {
       if (!zone?.shutters) return;
       lastPhase = zone.phase;
-      elapsed = zone.phase * 100 + 100 - zone.remaining;
+      elapsed = district
+        ? ((zone.phase * 80 + 80 - zone.remaining) * 300) / 480
+        : zone.phase * 100 + 100 - zone.remaining;
       for (let i = 0; i < 2; i++) {
         const gate = gates[i];
         const wasShut = gate.mat.uniforms.health.value > 0;

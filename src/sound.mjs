@@ -1,4 +1,5 @@
 // SFX use a separate bus from WebRTC. Decoded samples are trimmed and cached once.
+import { stats } from './armory.mjs';
 import { MAPS, WEAPONS, clamp, sightDistance, matchMap } from './sim.mjs';
 const random = (a, b) => a + (b - a) * Math.random();
 const slices = {
@@ -388,7 +389,7 @@ export function createSound() {
   }
   function crossingSound(c, view) {
     const stage = c.phase ?? 0,
-      remaining = c.time ?? (2 - stage) * 100 + (c.remaining ?? 100);
+      remaining = c.time ?? (c.radius === 6 ? (5 - stage) * 80 : (2 - stage) * 100) + (c.remaining ?? 100);
     const broken = Number(c.shutters?.[0] === 0) + 2 * Number(c.shutters?.[1] === 0) + (c.wireBroken ? 4 : 0);
     if (remaining > left + 20) {
       phase = null;
@@ -548,7 +549,7 @@ export function createSound() {
       }
     } else steps = 0.61;
     if (me.reloading > 0) {
-      const progress = 1 - me.reloading / (WEAPONS[me.weapon]?.reload || 2);
+      const progress = 1 - me.reloading / (stats(WEAPONS[me.weapon], me.build).reload || 2);
       if (reload > progress + 0.15) reload = -1;
       if (reload < 0.07 && progress >= 0.07) play('latch', 0.21, 1, -0.18, 6100);
       if (reload < 0.24 && progress >= 0.24) play('clip', 0.145, 0.79, -0.33, 6300);

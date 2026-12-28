@@ -24,8 +24,8 @@ function play(m, p, controls = {}) {
 function run(m, n) {
   while (n-- > 0) advance(m);
 }
-test('all six buildings have continuous two-way flights including both basement access routes', () => {
-  assert.equal(BUILDINGS.length, 6);
+test('all 22 buildings have continuous two-way flights including both basement access routes', () => {
+  assert.equal(BUILDINGS.length, 22);
   assert.equal(BASEMENTS.length, 2);
   const map = matchMap('crossing');
   for (const b of BUILDINGS) {

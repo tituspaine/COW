@@ -1,4 +1,4 @@
-import { floorCutout } from './architecture.mjs';
+import { BUILDINGS, CITY } from './interiors.mjs';
 // Static arena mesh compiler. Faces share baked directional lighting and a small
 // set of repeating photographic textures. The floor gets a separate light map.
 import * as T from 'three';
@@ -23,7 +23,7 @@ export function preload(map) {
     'concrete_slab_wall_02',
     'painted_metal_shutter',
     'plywood',
-    ...(map === 'crossing' ? ['quay', 'interior'] : []),
+    ...(map === 'crossing' ? ['quay', 'interior', 'market', 'fittings'] : []),
     ...(map !== 'meridian' ? ['harbor-sky', 'asphalt_02'] : ['alpine-sky', 'snow_02', 'snow_04']),
   ])
     photo(n);
@@ -32,12 +32,21 @@ function paintMap(blocks, snow, quay) {
   const c = document.createElement('canvas');
   c.width = c.height = 1024;
   const b = c.getContext('2d'),
-    k = 1024 / 90;
+    k = 1024 / (quay ? 176 : 90);
   b.fillStyle = 'white';
   b.fillRect(0, 0, 1024, 1024);
   b.translate(512, 512);
   b.scale(k, k);
-  for (const [x, z, w, d, h] of [...blocks, [-41.6, 0, 1, 84, 2.3], [0, -41.6, 84, 1, 2.3]]) {
+  if (quay) {
+    blocks = [...blocks, ...BUILDINGS.map(({ x, z, w, d, h }) => [x, z, w, d, h])];
+    for (const { x, z, w, d } of BUILDINGS) {
+      for (const inset of [2.1, 1.75]) {
+        b.fillStyle = inset > 2 ? '#4b5055' : '#fff4de';
+        b.fillRect(x - w / 2 - inset, z - d / 2 - inset, w + 2 * inset, d + 2 * inset);
+      }
+    }
+  }
+  for (const [x, z, w, d, h] of quay ? blocks : [...blocks, [-41.6, 0, 1, 84, 2.3], [0, -41.6, 84, 1, 2.3]]) {
     let l = x - w / 2,
       r = x + w / 2,
       t = z - d / 2,
@@ -84,9 +93,9 @@ function paintMap(blocks, snow, quay) {
       b.fillRect(x - 5, z - 5, 10, 10);
     }
     b.save();
-    for (let i = 0; i < 52; i++) {
-      const x = rand() * 80 - 40,
-        z = rand() * 80 - 40;
+    for (let i = 0; i < 135; i++) {
+      const x = rand() * 125 - 84,
+        z = rand() * 144 - 72;
       b.save();
       b.translate(x, z);
       b.rotate(rand() * 2);
@@ -207,7 +216,7 @@ function ground(scene, snow, map, sky, hue) {
  ${haze}
  void main(){
  vec2 uv=wp.xz;
- vec3 sh=texture2D(lightmap,uv/90.+.5).rgb;
+ vec3 sh=texture2D(lightmap,uv/${map === MAPS.crossing ? '176.' : '90.'}+.5).rgb;
  vec3 dust=texture2D(grain,uv*.083).rgb;
  vec3 c=texture2D(road,uv*.135).rgb;
  vec3 ray=normalize(wp-cameraPosition);
@@ -237,7 +246,7 @@ function ground(scene, snow, map, sky, hue) {
  ${
    map === MAPS.crossing
      ? `
- ${floorCutout}
+
  vec2 curb=abs(uv);
  vec2 pave=uv*vec2(1.4,2.65);pave.x+=.5*mod(floor(pave.y),2.);
  vec2 paver=abs(fract(pave)-.5);
@@ -246,7 +255,12 @@ function ground(scene, snow, map, sky, hue) {
  float paving=step(curb.x,10.)*step(curb.y,9.)+step(33.,uv.x);
  c*=1.-paving*seam*.42*fade;
  float stripe=step(abs(curb.y-29.7),.074)*step(.4,fract(uv.x*.25));
- stripe+=step(abs(curb.x-31.),.068);
+ stripe+=step(abs(curb.x-31.),.068)*step(curb.y,40.);
+ stripe+=step(abs(uv.x+62.),.086)*step(.34,fract(uv.y*.23));
+ stripe+=step(abs(curb.y-66.),.078)*step(.36,fract(uv.x*.2));
+ stripe+=step(abs(uv.x+23.),1.65)*step(abs(curb.y-49.),.95)*step(.45,fract(uv.x*1.5));
+ stripe+=step(abs(uv.x+64.),.94)*step(abs(curb.y-29.),3.75)*step(.47,fract(uv.y));
+ stripe=min(stripe,1.);
  stripe+=step(abs(curb.y-11.8),1.0)*step(curb.x,3.8)*step(.47,fract(uv.x));
  c=mix(c,vec3(.87,.73,.46)*sh,stripe*smoothstep(.24,.54,dust.r)*.68);
  c=(c-.29)*1.17+.26;c+=vec3(.033,.035,.047)*fade;
@@ -256,9 +270,24 @@ function ground(scene, snow, map, sky, hue) {
  gl_FragColor=vec4(fog(c,wp),1.);
  }`,
   });
-  const geo = new T.PlaneGeometry(110, 110);
+  let geo;
+  if (map === MAPS.crossing) {
+    // Triangulate once at map load, so every basement stays open without a
+    // building loop or costly discards in the screen-space road shader.
+    const rect = (x, z, w, d) => [
+      new T.Vector2(x, -z),
+      new T.Vector2(x + w, -z),
+      new T.Vector2(x + w, -z - d),
+      new T.Vector2(x, -z - d),
+    ];
+    const slab = new T.Shape(
+      rect(CITY.minX - 0.17, CITY.minZ - 0.17, CITY.maxX - CITY.minX + 0.34, CITY.maxZ - CITY.minZ + 0.34),
+    );
+    for (const { x, z, w, d } of BUILDINGS)
+      slab.holes.push(new T.Path(rect(x - w / 2 + 0.025, z - d / 2 + 0.025, w - 0.05, d - 0.05)));
+    geo = new T.ShapeGeometry(slab);
+  } else geo = new T.PlaneGeometry(110, 110);
   geo.rotateX(-Math.PI / 2);
-  if (map === MAPS.crossing) geo.translate(-13.93, 0, 0);
   let o = new T.Mesh(geo, mat);
   o.renderOrder = -2;
   scene.add(o);
